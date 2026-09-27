@@ -42,6 +42,12 @@ function createVisibilityShim(doc, { EventCtor } = {}) {
       const next = Boolean(visible);
       if (next === windowVisible) return;
       windowVisible = next;
+      // CSS animations never hear visibilitychange, and a single one keeps a
+      // hidden window compositing at full refresh rate (the 30px .mini-core
+      // spinner alone held the GPU at ~80% in orb mode, 2026-09-26). The
+      // html.window-hidden rule in styles.css / widget.css pauses them all.
+      const root = doc.documentElement;
+      if (root && root.classList) root.classList.toggle('window-hidden', !windowVisible);
       if (MakeEvent) doc.dispatchEvent(new MakeEvent('visibilitychange'));
     }
   };

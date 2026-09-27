@@ -85,3 +85,37 @@ test('the skins’ real pause pattern works end to end: visibilitychange listene
   shim.setWindowVisible(true);
   assert.equal(running, true);
 });
+
+// document.hidden alone only reaches the orbs' JS loops. CSS animations don't
+// listen for it, and with occlusion tracking off a hidden window with any
+// running animation keeps compositing at full refresh rate. Measured
+// 2026-09-26: the 30px .mini-core logo spinner alone held the GPU process at
+// ~80% with JARVIS in orb mode; pausing it dropped that to 0%.
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  toggle(name, force) { if (force) this.set.add(name); else this.set.delete(name); return force; }
+  contains(name) { return this.set.has(name); }
+}
+
+test('a hidden window tags <html> with window-hidden so CSS animations can pause', () => {
+  const doc = new FakeDocument();
+  doc.documentElement = { classList: new FakeClassList() };
+  const shim = createVisibilityShim(doc, { EventCtor: FakeEvent });
+
+  assert.equal(doc.documentElement.classList.contains('window-hidden'), false);
+  shim.setWindowVisible(false);
+  assert.equal(doc.documentElement.classList.contains('window-hidden'), true);
+  shim.setWindowVisible(true);
+  assert.equal(doc.documentElement.classList.contains('window-hidden'), false);
+});
+
+test('both windows’ stylesheets pause every CSS animation under html.window-hidden', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const sheet of ['styles.css', 'widget.css']) {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'src', sheet), 'utf8');
+    const rule = css.match(/html\.window-hidden \*,\s*html\.window-hidden \*::before,\s*html\.window-hidden \*::after\s*\{([^}]*)\}/);
+    assert.ok(rule, `${sheet} is missing the html.window-hidden pause rule`);
+    assert.match(rule[1], /animation-play-state:\s*paused\s*!important/, `${sheet} rule must pause animations`);
+  }
+});

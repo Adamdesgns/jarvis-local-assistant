@@ -51,3 +51,10 @@ body[data-skin="command-center"] .orb-core{background:radial-gradient(circle,#df
 body[data-skin="command-center"] .orb i{color:#8fe6ff;text-shadow:0 0 5vmin #1ba7d7}
 body[data-skin="command-center"] .orb.listening .orb-core{background:radial-gradient(circle,#fff 0 18%,#8bf3ff 28%,#1ba7d7 56%,transparent 73%)}
 body[data-skin="command-center"] .orb.error .ring{border-color:rgba(255,87,75,.8)}
+
+/* Hidden window: pause every CSS animation. With occlusion tracking off (the
+   speech fix in main.js) a hidden window with anything animating keeps
+   compositing at full refresh rate. src/visibility-shim.js sets the class. */
+html.window-hidden *,
+html.window-hidden *::before,
+html.window-hidden *::after { animation-play-state: paused !important; }
