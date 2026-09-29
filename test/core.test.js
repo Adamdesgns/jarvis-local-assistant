@@ -82,6 +82,9 @@ test('opening a file records it in recent files, folders are not recorded', asyn
         updateSettings: (patch) => { saved = { ...saved, ...patch }; }
       },
       shell: { openPath: async () => '' },
+      // A fake launcher: the real one opens an Explorer window for a folder the test
+      // then deletes, so Explorer falls back to Documents on every test run.
+      launchProcess: () => ({ once() {}, unref() {} }),
       app: null
     });
     await svc.openPath(filePath);
