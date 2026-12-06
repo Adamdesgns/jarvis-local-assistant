@@ -5,7 +5,7 @@ account, no telemetry. Say **"Hey Jarvis"** — the wake word and speech
 recognition run 100% locally. An animated amber holographic interface with a
 floating orb when minimized.
 
-**[⬇ Download the latest JARVIS installer](https://github.com/Adamdesgns/jarvis-local-assistant/releases/latest)** · **[📘 Step-by-step install guide](INSTALL.md)** · Help: [steamercook@yahoo.com](mailto:steamercook@yahoo.com?subject=JARVIS%20help)
+**[⬇ Download the latest JARVIS installer](https://github.com/Adamdesgns/jarvis-local-assistant/releases/latest)** · **[📘 Step-by-step install guide](INSTALL.md)** · Help: [hello@adamdesgns.com](mailto:hello@adamdesgns.com?subject=JARVIS%20help)
 
 > Windows SmartScreen will warn about an unknown publisher — this is a free,
 > unsigned app. Click **More info → Run anyway**. Verify your download against
