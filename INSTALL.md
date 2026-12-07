@@ -48,7 +48,7 @@ This installs the free speech engine that runs on your own PC. Nothing you say l
 1. Click the **⚙** (gear) button at the top to open **Settings**.
 2. Click **INSTALL / REPAIR LOCAL VOICE**.
 3. Wait. A progress line shows what's happening. The first time takes a few minutes.
-   - If you don't have Python, JARVIS installs **Python 3.12** for you automatically.
+   - If you don't have **Python 3.12**, JARVIS installs it for you. Any other Python you have stays put.
    - If Windows asks to allow Python or the microphone, click **Yes / Allow**.
 4. Once it finishes, click **VOICE DIAGNOSTICS**. Every row should say **PASS**.
 5. Click **TEST MICROPHONE** and say "Testing my microphone." JARVIS shows the words it heard.

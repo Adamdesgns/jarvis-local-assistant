@@ -26,6 +26,19 @@ function shouldRestartVoice(previous = {}, updated = {}) {
     .some((key) => previous[key] !== updated[key]);
 }
 
+// setup-local-voice.ps1 ends a failed run with one "VOICE SETUP FAILED: ..."
+// line. Everything else it prints is progress or PowerShell noise.
+function setupFailureReason(output = '') {
+  const match = String(output).match(/VOICE SETUP FAILED: (.+)/);
+  return match ? match[1].trim() : '';
+}
+
+function setupDoneMessage(code, reason = '') {
+  if (code === 0) return 'Local voice is installed. Starting the voice service…';
+  if (reason) return `Voice setup stopped: ${reason}`;
+  return `The installer stopped with an error (code ${code}). Copy the diagnostic report for details.`;
+}
+
 class LocalVoiceService {
   constructor({ voiceRoot, scriptPath, config, emit }) {
     this.voiceRoot = voiceRoot;
@@ -260,4 +273,4 @@ function buildDiagnosticReport(diagnostic = {}, { assistantName = 'JARVIS' } = {
   return lines.join('\n');
 }
 
-module.exports = { LocalVoiceService, buildDiagnosticReport, buildServiceEnv, shouldRestartVoice, REPORT_ROWS };
+module.exports = { LocalVoiceService, buildDiagnosticReport, buildServiceEnv, setupDoneMessage, setupFailureReason, shouldRestartVoice, REPORT_ROWS };

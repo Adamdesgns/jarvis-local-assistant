@@ -22,7 +22,7 @@ const { createCommandRunner } = require('./core/command-runner');
 const { classifyCommand } = require('./src/command-guard');
 const { AIService } = require('./core/ai-service');
 const { OllamaService } = require('./core/ollama-service');
-const { LocalVoiceService, shouldRestartVoice } = require('./core/local-voice-service');
+const { LocalVoiceService, setupDoneMessage, setupFailureReason, shouldRestartVoice } = require('./core/local-voice-service');
 const { VoiceService } = require('./core/voice-service');
 const { Go2RtcManager } = require('./core/camera/go2rtc-manager');
 const { CameraService } = require('./core/camera/camera-service');
@@ -624,8 +624,12 @@ function runLocalVoiceSetup() {
   };
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', forward);
+  let setupErrors = '';
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', forward);
+  child.stderr.on('data', (chunk) => {
+    setupErrors = (setupErrors + chunk).slice(-8000);
+    forward(chunk);
+  });
   child.on('error', (error) => {
     voiceSetupChild = null;
     sendEverywhere('voice:setup-done', { ok: false, message: `The installer could not start: ${error.message}` });
@@ -635,9 +639,7 @@ function runLocalVoiceSetup() {
     const ok = code === 0;
     sendEverywhere('voice:setup-done', {
       ok,
-      message: ok
-        ? 'Local voice is installed. Starting the voice service…'
-        : `The installer stopped with an error (code ${code}). Copy the diagnostic report for details.`
+      message: setupDoneMessage(code, setupFailureReason(setupErrors))
     });
     if (ok) {
       localVoice.stop();
