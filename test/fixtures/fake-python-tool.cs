@@ -53,9 +53,15 @@ class FakePythonTool
             if (version == "alias") return Fail("Python was not found; run without arguments to install from the Microsoft Store.", 9009);
         }
 
-        if (args.Contains("-c")) { Console.WriteLine(version); return 0; }
+        if (args.Contains("-c") && !args.Contains("pip"))
+        {
+            // Same shape the real probe prints: version|platform|install folder.
+            Console.WriteLine(version.Contains("|") ? version : version + "|win-amd64|'C:/Python'");
+            return 0;
+        }
         if (args.Contains("venv"))
         {
+            if (Exit("FAKE_VENV_EXIT") != 0) return Fail("venv failed", Exit("FAKE_VENV_EXIT"));
             string venv = args.Last();
             Directory.CreateDirectory(Path.Combine(venv, "Scripts"));
             File.Copy(self, Path.Combine(venv, @"Scripts\python.exe"), true);

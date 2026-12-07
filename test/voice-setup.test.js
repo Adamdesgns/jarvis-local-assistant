@@ -113,6 +113,19 @@ test('voice setup: plain python is 3.12 - uses it, installs nothing', windows, (
   assert.equal(run.wingetRan, false);
 });
 
+for (const [label, pythonVersion] of [
+  ['Microsoft Store Python 3.12 (Windows hides its files from JARVIS)', "3.12|win-amd64|'C:/Program Files/WindowsApps/Python'"],
+  ['32-bit Python 3.12', "3.12|win32|'C:/Python'"],
+  ['ARM Python 3.12', "3.12|win-arm64|'C:/Python'"],
+  ['Python 3.11', '3.11']
+]) {
+  test(`voice setup: ${label} is passed over for a 3.12 that works`, windows, () => {
+    const run = runSetup({ tools: ['python', 'winget'], pythonVersion });
+    assertReady(run);
+    assert.ok(run.wingetRan);
+  });
+}
+
 test('voice setup: no 3.12 and no winget - says where to get Python', windows, () => {
   assertFailed(runSetup({ tools: ['py', 'python'], pythonVersion: '3.15' }), /Python 3\.12.*python\.org/);
 });
@@ -120,6 +133,10 @@ test('voice setup: no 3.12 and no winget - says where to get Python', windows, (
 test('voice setup: winget fails - says where to get Python', windows, () => {
   const run = runSetup({ tools: ['py', 'python', 'winget'], pythonVersion: '3.15', env: { FAKE_WINGET_EXIT: '1' } });
   assertFailed(run, /Python 3\.12.*python\.org/);
+});
+
+test('voice setup: a voice environment that cannot be created is not reported as ready', windows, () => {
+  assertFailed(runSetup({ tools: ['py'], py312: true, env: { FAKE_VENV_EXIT: '1' } }), /environment could not be created/);
 });
 
 test('voice setup: a failed package install is not reported as ready', windows, () => {
@@ -130,16 +147,35 @@ test('voice setup: a failed model download is not reported as ready', windows, (
   assertFailed(runSetup({ tools: ['py'], py312: true, env: { FAKE_PREPARE_EXIT: '1' } }), /speech models/);
 });
 
-test('voice setup: an environment built on the wrong Python is rebuilt from scratch', windows, () => {
-  const run = runSetup({ tools: ['py'], py312: true, venvVersion: '3.15' });
-  assertReady(run);
-  assert.match(run.venvCall, /--clear/);
-});
+for (const venvVersion of ['3.15', '3.11']) {
+  test(`voice setup: an environment built on Python ${venvVersion} is rebuilt from scratch`, windows, () => {
+    const run = runSetup({ tools: ['py'], py312: true, venvVersion });
+    assertReady(run);
+    assert.match(run.venvCall, /--clear/);
+  });
+}
 
 test('voice setup: repairing a good environment does not wipe it', windows, () => {
   const run = runSetup({ tools: ['py'], py312: true, venvVersion: '3.12' });
   assertReady(run);
   assert.doesNotMatch(run.venvCall, /--clear/);
+});
+
+test('voice setup: packages are installed at the locked versions', windows, () => {
+  const run = runSetup({ tools: ['py'], py312: true });
+  assertReady(run);
+  assert.match(run.calls.find((call) => call.includes('-r ')), /-c \S*local-voice-constraints\.txt/);
+});
+
+test('voice setup: every voice package is locked, and av stays where faster-whisper can use it', () => {
+  const read = (name) => fs.readFileSync(path.join(root, 'scripts', name), 'utf8').split(/\r?\n/).filter((line) => line && !line.startsWith('#'));
+  const locked = new Map(read('local-voice-constraints.txt').map((line) => line.split('==')));
+  for (const line of read('local-voice-requirements.txt')) {
+    const name = line.match(/^[\w-]+/)[0];
+    assert.ok(locked.get(name), `${name} must be locked in local-voice-constraints.txt`);
+  }
+  // av 19 dropped an option faster-whisper 1.2.1 passes, so every transcription failed.
+  if (locked.get('faster-whisper') === '1.2.1') assert.ok(Number.parseInt(locked.get('av'), 10) < 19);
 });
 
 test('voice setup message: a failure shows the script\'s own reason', () => {

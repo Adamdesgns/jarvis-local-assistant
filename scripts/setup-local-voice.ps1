@@ -7,8 +7,6 @@ param(
 $ErrorActionPreference = "Stop"
 $Venv = Join-Path $DataRoot ".venv"
 $VenvPython = Join-Path $Venv "Scripts\python.exe"
-# numpy<2 has no prebuilt package for anything newer than 3.12.
-$UsableVersions = @("3.9", "3.10", "3.11", "3.12")
 
 # The app looks for this exact marker and shows the text after it (see
 # setupFailureReason in core/local-voice-service.js).
@@ -18,19 +16,19 @@ trap {
     exit 1
 }
 
-# "3.12" for a Python that runs; "" for one that is missing, is the Microsoft
-# Store stub, or is a py launcher without that version.
-function Get-PythonVersion([string]$Command, [string[]]$Arguments) {
-    if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) { return "" }
+# True only for a Python the voice engine can use: 64-bit Intel/AMD 3.12. The
+# engine's packages are not published for newer, 32-bit or ARM Pythons, and
+# Windows hides files made by Microsoft Store Python (WindowsApps) from JARVIS.
+function Test-Python([string]$Command, [string[]]$Arguments) {
+    if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) { return $false }
     # Under "Stop", Windows PowerShell turns anything a program writes to a
     # redirected error stream into a fatal NativeCommandError. A missing
     # version is an answer here, not a failure.
     $ErrorActionPreference = "Continue"
     try {
-        $Version = & $Command @Arguments -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-    } catch { return "" }
-    if ($LASTEXITCODE -ne 0) { return "" }
-    return "$Version".Trim()
+        $Info = & $Command @Arguments -c "import sys, sysconfig; print('%d.%d|%s|%a' % (sys.version_info[0], sys.version_info[1], sysconfig.get_platform(), sys.base_prefix))" 2>$null
+    } catch { return $false }
+    return ($LASTEXITCODE -eq 0) -and ("$Info" -like "3.12|win-amd64|*") -and ("$Info" -notlike "*WindowsApps*")
 }
 
 function Find-Python {
@@ -41,7 +39,7 @@ function Find-Python {
         @{ Command = "python"; Arguments = @() }
     )
     foreach ($Candidate in $Candidates) {
-        if ($UsableVersions -contains (Get-PythonVersion $Candidate.Command $Candidate.Arguments)) { return $Candidate }
+        if (Test-Python $Candidate.Command $Candidate.Arguments) { return $Candidate }
     }
     return $null
 }
@@ -59,7 +57,7 @@ if (-not $Python) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         # winget's exit code is not checked: it is also non-zero when 3.12 is
         # already there. Looking for Python again is the real test.
-        winget install --id Python.Python.3.12 -e --accept-package-agreements --accept-source-agreements
+        winget install --id Python.Python.3.12 -e --source winget --architecture x64 --accept-package-agreements --accept-source-agreements
         $Python = Find-Python
     }
     if (-not $Python) {
@@ -70,7 +68,7 @@ $PythonCommand = $Python.Command
 $PythonArgs = $Python.Arguments
 
 Write-Host "Creating the private JARVIS voice environment..." -ForegroundColor Cyan
-if ($UsableVersions -contains (Get-PythonVersion $VenvPython @())) {
+if (Test-Python $VenvPython @()) {
     # Repairing a good environment. Not checked: a running voice engine locks
     # files here, and the steps below work regardless.
     & $PythonCommand @PythonArgs -m venv $Venv
@@ -81,14 +79,14 @@ if ($UsableVersions -contains (Get-PythonVersion $VenvPython @())) {
 
 Write-Host "Installing free local voice components..." -ForegroundColor Cyan
 & $VenvPython -m pip install --upgrade pip
-& $VenvPython -m pip install -r (Join-Path $SourceRoot "local-voice-requirements.txt")
-if ($LASTEXITCODE -ne 0) { throw "The free voice components could not be installed. Check your internet connection, then run this again." }
+& $VenvPython -m pip install -r (Join-Path $SourceRoot "local-voice-requirements.txt") -c (Join-Path $SourceRoot "local-voice-constraints.txt")
+if ($LASTEXITCODE -ne 0) { throw "The free voice components could not be installed. This is usually the internet connection. Check it, then run this again." }
 
 # This script serves both editions and cannot know the assistant's name,
 # so the copy stays neutral.
 Write-Host "Downloading the wake-word and speech models..." -ForegroundColor Cyan
 & $VenvPython (Join-Path $SourceRoot "local_voice.py") --prepare
-if ($LASTEXITCODE -ne 0) { throw "The speech models could not be downloaded. Check your internet connection, then run this again." }
+if ($LASTEXITCODE -ne 0) { throw "The speech models could not be downloaded or started. This is usually the internet connection. Check it, then run this again." }
 
 Write-Host ""
 Write-Host "LOCAL VOICE IS READY." -ForegroundColor Green

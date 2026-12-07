@@ -610,6 +610,9 @@ function runLocalVoiceSetup() {
   if (process.platform !== 'win32') return { started: false, message: 'Local voice setup runs on Windows.' };
   if (voiceSetupChild) return { started: false, message: 'The voice installer is already running. Watch its progress below.' };
   const scriptPath = packagedScript('setup-local-voice.ps1');
+  // A running engine locks the very files Repair needs to replace. It comes
+  // back below, whether or not setup worked.
+  localVoice.stop();
   const child = spawn('powershell.exe', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
     '-DataRoot', voiceDataRoot(), '-SourceRoot', path.dirname(scriptPath), '-NoPause'
@@ -641,13 +644,11 @@ function runLocalVoiceSetup() {
       ok,
       message: setupDoneMessage(code, setupFailureReason(setupErrors))
     });
-    if (ok) {
-      localVoice.stop();
-      setTimeout(() => {
-        localVoice.start();
-        sendEverywhere('voice:status', localVoice.getStatus());
-      }, 1700);
-    }
+    localVoice.stop();
+    setTimeout(() => {
+      localVoice.start();
+      sendEverywhere('voice:status', localVoice.getStatus());
+    }, 1700);
   });
   return { started: true, message: 'Installing local voice. Progress appears below — no window to babysit.' };
 }

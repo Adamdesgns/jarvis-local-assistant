@@ -2459,6 +2459,7 @@ function bindEvents() {
     $('diag-repair').disabled = false;
     $('diag-repair').textContent = 'REPAIR VOICE';
     $('diagnostic-result').textContent = message;
+    if (!ok) $('local-voice-detail').textContent = message;
     showToast(message, 6000);
     if (ok) setTimeout(refreshDiagnostics, 2400);
   });

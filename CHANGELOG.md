@@ -8,6 +8,11 @@
   fatal, so JARVIS never got as far as installing it. Now it does.
 - A PC with no Python could fail too: the Microsoft Store's placeholder
   `python` was mistaken for a real one.
+- Voice could install with every light green and then fail on the first spoken
+  command ("open() got an unexpected keyword argument 'metadata_errors'"),
+  because a new release of one voice package broke another. Every voice package
+  is now locked to a version that works, and setup tests speech before it says
+  it is ready.
 - A failed package or model download no longer says "LOCAL VOICE IS READY."
   When setup stops, the message says why and what to do.
 
