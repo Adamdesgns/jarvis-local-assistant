@@ -61,7 +61,7 @@ if (-not $Python) {
         $Python = Find-Python
     }
     if (-not $Python) {
-        throw "Python 3.12 could not be installed automatically. Get it from python.org/downloads/release/python-31210, then run this again. Any other Python you have can stay."
+        throw "Python 3.12 could not be installed automatically. Get the 64-bit Windows installer from python.org/downloads/release/python-31210, then run this again. Any other Python you have can stay."
     }
 }
 $PythonCommand = $Python.Command

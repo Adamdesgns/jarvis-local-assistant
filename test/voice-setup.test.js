@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const { setupDoneMessage, setupFailureReason } = require('../core/local-voice-service');
+const { spawn, spawnSync } = require('node:child_process');
+const { LocalVoiceService, setupDoneMessage, setupFailureReason } = require('../core/local-voice-service');
 
 // Runs the REAL scripts/setup-local-voice.ps1 against stand-in py / python /
 // winget programs. In 0.20.1 anyone who had some other Python but not 3.12 got
@@ -127,7 +127,7 @@ for (const [label, pythonVersion] of [
 }
 
 test('voice setup: no 3.12 and no winget - says where to get Python', windows, () => {
-  assertFailed(runSetup({ tools: ['py', 'python'], pythonVersion: '3.15' }), /Python 3\.12.*python\.org/);
+  assertFailed(runSetup({ tools: ['py', 'python'], pythonVersion: '3.15' }), /Python 3\.12.*64-bit.*python\.org/);
 });
 
 test('voice setup: winget fails - says where to get Python', windows, () => {
@@ -188,3 +188,53 @@ test('voice setup message: a failure with no reason still gives the exit code', 
   assert.equal(setupFailureReason('nothing useful'), '');
   assert.match(setupDoneMessage(1, ''), /code 1/);
 });
+
+// A voice engine whose python.exe exists but cannot run, so every start() that
+// gets through leaves a "could not start" status behind.
+async function withVoice(check) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-voice-service-'));
+  const statuses = [];
+  const voice = new LocalVoiceService({
+    voiceRoot: dir,
+    scriptPath: 'x.py',
+    config: { getSettings: () => ({}) },
+    emit: (channel, payload) => { if (channel === 'voice:status') statuses.push(payload); }
+  });
+  fs.mkdirSync(path.dirname(voice.pythonPath()), { recursive: true });
+  fs.writeFileSync(voice.pythonPath(), 'not a program');
+  try { await check(voice, statuses); }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('voice setup: the reason it failed stays on screen when the engine starts back up', () => withVoice(async (voice, statuses) => {
+  await voice.beginSetup();
+  voice.endSetup('Voice setup stopped: no internet.');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.ok(statuses.length >= 1, 'the engine reported in');
+  for (const status of statuses) assert.equal(status.message, 'Voice setup stopped: no internet.');
+  assert.equal(voice.getStatus().message, 'Voice setup stopped: no internet.');
+
+  await voice.beginSetup();
+  assert.doesNotMatch(voice.getStatus().message, /no internet/, 'running setup again clears it');
+}));
+
+test('voice setup: nothing can start the engine until setup is finished', () => withVoice(async (voice, statuses) => {
+  await voice.beginSetup();
+  voice.start();
+  await assert.rejects(voice.transcribe(Buffer.from('x')), /being set up/);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(statuses.length, 0);
+
+  voice.endSetup('');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.ok(statuses.length >= 1, 'the engine starts again after setup');
+}));
+
+test('voice setup: waits for the running engine to let go of its files', () => withVoice(async (voice) => {
+  const engine = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  voice.process = engine;
+  try {
+    await voice.beginSetup();
+    assert.ok(engine.exitCode !== null || engine.signalCode !== null, 'the engine is gone before setup begins');
+  } finally { engine.kill(); }
+}));

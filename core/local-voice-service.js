@@ -48,6 +48,8 @@ class LocalVoiceService {
     this.process = null;
     this.pending = new Map();
     this.buffer = '';
+    this.settingUp = false;
+    this.setupError = '';
     this.status = { installed: false, running: false, wakeReady: false, message: 'Local voice not installed' };
   }
 
@@ -58,10 +60,41 @@ class LocalVoiceService {
   }
 
   getStatus() {
-    return { ...this.status, installed: fs.existsSync(this.pythonPath()) };
+    return {
+      ...this.status,
+      installed: fs.existsSync(this.pythonPath()),
+      // Why setup failed outranks whatever the engine says when it comes back;
+      // otherwise the reason is on screen for a second and gone.
+      message: this.setupError || this.status.message
+    };
+  }
+
+  // A running engine locks the very files setup replaces. This resolves once it
+  // has let go of them, and nothing can start it again until endSetup().
+  async beginSetup() {
+    this.settingUp = true;
+    this.setupError = '';
+    const child = this.process;
+    if (!child) return;
+    let giveUp;
+    const gone = new Promise((resolve) => {
+      child.once('exit', resolve);
+      giveUp = setTimeout(resolve, 3000);
+    });
+    this.stop();
+    await gone;
+    clearTimeout(giveUp);
+  }
+
+  // error: why setup failed, or '' if it worked. The engine starts either way.
+  endSetup(error = '') {
+    this.settingUp = false;
+    this.setupError = error;
+    return this.start();
   }
 
   start() {
+    if (this.settingUp) return this.getStatus();
     if (this.process || !fs.existsSync(this.pythonPath())) {
       this.status.installed = fs.existsSync(this.pythonPath());
       return this.getStatus();
@@ -165,7 +198,7 @@ class LocalVoiceService {
       else pending.resolve(String(message.text || '').trim());
     } else if (message.type === 'status') {
       this.status = { ...this.status, message: message.message || this.status.message };
-      this.emit('voice:status', { ...this.getStatus(), message: message.message });
+      this.emit('voice:status', this.getStatus());
     }
   }
 
@@ -222,6 +255,7 @@ class LocalVoiceService {
   }
 
   async transcribe(buffer, mimeType = 'audio/webm') {
+    if (this.settingUp) throw new Error('Local voice is being set up. Try again when it finishes.');
     if (!this.process) this.start();
     if (!this.process) throw new Error('Install Local Voice from Settings first. No paid API is required.');
     const id = crypto.randomUUID();

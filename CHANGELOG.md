@@ -12,7 +12,8 @@
   command ("open() got an unexpected keyword argument 'metadata_errors'"),
   because a new release of one voice package broke another. Every voice package
   is now locked to a version that works, and setup tests speech before it says
-  it is ready.
+  it is ready. If you see this error, update, then click Install / Repair Local
+  Voice once.
 - A failed package or model download no longer says "LOCAL VOICE IS READY."
   When setup stops, the message says why and what to do.
 

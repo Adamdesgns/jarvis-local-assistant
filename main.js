@@ -604,23 +604,34 @@ function voiceDataRoot() {
   return path.join(app.getPath('userData'), 'voice');
 }
 
-let voiceSetupChild = null;
-
-function runLocalVoiceSetup() {
+async function runLocalVoiceSetup() {
   if (process.platform !== 'win32') return { started: false, message: 'Local voice setup runs on Windows.' };
-  if (voiceSetupChild) return { started: false, message: 'The voice installer is already running. Watch its progress below.' };
+  if (localVoice.settingUp) return { started: false, message: 'The voice installer is already running. Watch its progress below.' };
   const scriptPath = packagedScript('setup-local-voice.ps1');
-  // A running engine locks the very files Repair needs to replace. It comes
-  // back below, whether or not setup worked.
-  localVoice.stop();
-  const child = spawn('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
-    '-DataRoot', voiceDataRoot(), '-SourceRoot', path.dirname(scriptPath), '-NoPause'
-  ], {
-    cwd: app.getPath('userData'),
-    windowsHide: true
-  });
-  voiceSetupChild = child;
+  await localVoice.beginSetup();
+  // Runs once, whether the installer finished, failed or never started.
+  let finished = false;
+  const finish = (ok, message) => {
+    if (finished) return;
+    finished = true;
+    localVoice.endSetup(ok ? '' : message);
+    sendEverywhere('voice:status', localVoice.getStatus());
+    sendEverywhere('voice:setup-done', { ok, message });
+  };
+  let child;
+  try {
+    child = spawn('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+      '-DataRoot', voiceDataRoot(), '-SourceRoot', path.dirname(scriptPath), '-NoPause'
+    ], {
+      cwd: app.getPath('userData'),
+      windowsHide: true
+    });
+  } catch (error) {
+    const message = `The installer could not start: ${error.message}`;
+    finish(false, message);
+    return { started: false, message };
+  }
   const forward = (chunk) => {
     const line = String(chunk).split('\n').map((item) => item.trim()).filter(Boolean).pop();
     if (line) sendEverywhere('voice:setup-progress', { line });
@@ -634,21 +645,10 @@ function runLocalVoiceSetup() {
     forward(chunk);
   });
   child.on('error', (error) => {
-    voiceSetupChild = null;
-    sendEverywhere('voice:setup-done', { ok: false, message: `The installer could not start: ${error.message}` });
+    finish(false, `The installer could not start: ${error.message}`);
   });
   child.on('close', (code) => {
-    voiceSetupChild = null;
-    const ok = code === 0;
-    sendEverywhere('voice:setup-done', {
-      ok,
-      message: setupDoneMessage(code, setupFailureReason(setupErrors))
-    });
-    localVoice.stop();
-    setTimeout(() => {
-      localVoice.start();
-      sendEverywhere('voice:status', localVoice.getStatus());
-    }, 1700);
+    finish(code === 0, setupDoneMessage(code, setupFailureReason(setupErrors)));
   });
   return { started: true, message: 'Installing local voice. Progress appears below — no window to babysit.' };
 }

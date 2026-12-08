@@ -115,15 +115,19 @@ def check_transcription(model) -> None:
     The models can load while the audio decoder is broken, so without this
     setup says ready and the first spoken command fails.
     """
-    with tempfile.TemporaryDirectory() as folder:
+    # Antivirus can hold the file a moment too long; that is not a failure.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         sample = os.path.join(folder, "check.wav")
         with wave.open(sample, "wb") as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(16000)
             audio.writeframes(b"\0\0" * 16000)
-        segments, _info = model.transcribe(sample, language="en")
-        list(segments)
+        # Commands use the silence filter, but it would drop this whole sample
+        # before the speech model saw it. So: once without it, once with.
+        for vad_filter in (False, True):
+            segments, _info = model.transcribe(sample, language="en", vad_filter=vad_filter)
+            list(segments)
 
 
 def prepare_models() -> None:
