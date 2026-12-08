@@ -1,5 +1,22 @@
 # JARVIS Changelog
 
+## 0.20.2 — December 7, 2026
+
+### Fixed — voice setup on PCs without Python 3.12
+- Install/Repair Local Voice stopped with "NativeCommandError" on any PC that
+  had a different Python (3.15, for example). The check for 3.12 was itself
+  fatal, so JARVIS never got as far as installing it. Now it does.
+- A PC with no Python could fail too: the Microsoft Store's placeholder
+  `python` was mistaken for a real one.
+- Voice could install with every light green and then fail on the first spoken
+  command ("open() got an unexpected keyword argument 'metadata_errors'"),
+  because a new release of one voice package broke another. Every voice package
+  is now locked to a version that works, and setup tests speech before it says
+  it is ready. If you see this error, update, then click Install / Repair Local
+  Voice once.
+- A failed package or model download no longer says "LOCAL VOICE IS READY."
+  When setup stops, the message says why and what to do.
+
 ## 0.20.1 — November 26, 2026
 
 ### Fixed — voice errors no longer pretend voice isn't installed

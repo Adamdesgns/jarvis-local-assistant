@@ -26,8 +26,10 @@ import os
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
+import wave
 from collections import deque
 from pathlib import Path
 
@@ -107,6 +109,27 @@ def _sensitivity() -> float:
     return min(0.95, max(0.1, value))
 
 
+def check_transcription(model) -> None:
+    """Transcribe a second of silence from a file, the way a command arrives.
+
+    The models can load while the audio decoder is broken, so without this
+    setup says ready and the first spoken command fails.
+    """
+    # Antivirus can hold the file a moment too long; that is not a failure.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        sample = os.path.join(folder, "check.wav")
+        with wave.open(sample, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(16000)
+            audio.writeframes(b"\0\0" * 16000)
+        # Commands use the silence filter, but it would drop this whole sample
+        # before the speech model saw it. So: once without it, once with.
+        for vad_filter in (False, True):
+            segments, _info = model.transcribe(sample, language="en", vad_filter=vad_filter)
+            list(segments)
+
+
 def prepare_models() -> None:
     import openwakeword
     from faster_whisper import WhisperModel
@@ -122,7 +145,9 @@ def prepare_models() -> None:
     # day, so it gets the smallest usable model rather than the command one.
     wake_model = os.environ.get("JARVIS_WAKE_WHISPER_MODEL", "tiny.en")
     emit("status", message=f"Downloading wake speech model: {wake_model}")
-    WhisperModel(wake_model, device="cpu", compute_type="int8")
+    model = WhisperModel(wake_model, device="cpu", compute_type="int8")
+    emit("status", message="Checking that speech works")
+    check_transcription(model)
     emit("ready", wakeReady=True, message="Local voice models are installed")
 
 

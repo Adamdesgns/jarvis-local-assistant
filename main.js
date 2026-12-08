@@ -22,7 +22,7 @@ const { createCommandRunner } = require('./core/command-runner');
 const { classifyCommand } = require('./src/command-guard');
 const { AIService } = require('./core/ai-service');
 const { OllamaService } = require('./core/ollama-service');
-const { LocalVoiceService, shouldRestartVoice } = require('./core/local-voice-service');
+const { LocalVoiceService, setupDoneMessage, setupFailureReason, shouldRestartVoice } = require('./core/local-voice-service');
 const { VoiceService } = require('./core/voice-service');
 const { Go2RtcManager } = require('./core/camera/go2rtc-manager');
 const { CameraService } = require('./core/camera/camera-service');
@@ -604,48 +604,51 @@ function voiceDataRoot() {
   return path.join(app.getPath('userData'), 'voice');
 }
 
-let voiceSetupChild = null;
-
-function runLocalVoiceSetup() {
+async function runLocalVoiceSetup() {
   if (process.platform !== 'win32') return { started: false, message: 'Local voice setup runs on Windows.' };
-  if (voiceSetupChild) return { started: false, message: 'The voice installer is already running. Watch its progress below.' };
+  if (localVoice.settingUp) return { started: false, message: 'The voice installer is already running. Watch its progress below.' };
   const scriptPath = packagedScript('setup-local-voice.ps1');
-  const child = spawn('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
-    '-DataRoot', voiceDataRoot(), '-SourceRoot', path.dirname(scriptPath), '-NoPause'
-  ], {
-    cwd: app.getPath('userData'),
-    windowsHide: true
-  });
-  voiceSetupChild = child;
+  await localVoice.beginSetup();
+  // Runs once, whether the installer finished, failed or never started.
+  let finished = false;
+  const finish = (ok, message) => {
+    if (finished) return;
+    finished = true;
+    localVoice.endSetup(ok ? '' : message);
+    sendEverywhere('voice:status', localVoice.getStatus());
+    sendEverywhere('voice:setup-done', { ok, message });
+  };
+  let child;
+  try {
+    child = spawn('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+      '-DataRoot', voiceDataRoot(), '-SourceRoot', path.dirname(scriptPath), '-NoPause'
+    ], {
+      cwd: app.getPath('userData'),
+      windowsHide: true
+    });
+  } catch (error) {
+    const message = `The installer could not start: ${error.message}`;
+    finish(false, message);
+    return { started: false, message };
+  }
   const forward = (chunk) => {
     const line = String(chunk).split('\n').map((item) => item.trim()).filter(Boolean).pop();
     if (line) sendEverywhere('voice:setup-progress', { line });
   };
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', forward);
+  let setupErrors = '';
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', forward);
+  child.stderr.on('data', (chunk) => {
+    setupErrors = (setupErrors + chunk).slice(-8000);
+    forward(chunk);
+  });
   child.on('error', (error) => {
-    voiceSetupChild = null;
-    sendEverywhere('voice:setup-done', { ok: false, message: `The installer could not start: ${error.message}` });
+    finish(false, `The installer could not start: ${error.message}`);
   });
   child.on('close', (code) => {
-    voiceSetupChild = null;
-    const ok = code === 0;
-    sendEverywhere('voice:setup-done', {
-      ok,
-      message: ok
-        ? 'Local voice is installed. Starting the voice service…'
-        : `The installer stopped with an error (code ${code}). Copy the diagnostic report for details.`
-    });
-    if (ok) {
-      localVoice.stop();
-      setTimeout(() => {
-        localVoice.start();
-        sendEverywhere('voice:status', localVoice.getStatus());
-      }, 1700);
-    }
+    finish(code === 0, setupDoneMessage(code, setupFailureReason(setupErrors)));
   });
   return { started: true, message: 'Installing local voice. Progress appears below — no window to babysit.' };
 }
