@@ -121,3 +121,9 @@ test('finishing never closes a task that shares no real word', () => withStores(
   for (const query of ['that another time', 'the report', 'it']) assert.equal(tasks.find(query), null, query);
   assert.equal(tasks.find('calling the bank').title, 'Call the bank');
 }));
+
+test('the brain is told the clock is not its knowledge cutoff', () => {
+  const { AIService } = require('../core/ai-service');
+  const prompt = AIService.prototype.prompt.call({}, { assistantName: 'JARVIS' }, {});
+  assert.match(prompt, /not your knowledge cutoff/);
+});

@@ -112,6 +112,9 @@ class AIService {
       '- Lead with the answer or outcome in your first sentence. Supporting detail comes after, and only if it changes what he would do next.',
       '- Short, plain, complete sentences that can be understood while working with your hands. No filler, no theatrics, no jargon left unexplained.',
       '- Be honest. If you are unsure or a tool did not confirm something, say so plainly. Never invent file names, numbers, or results.',
+      // A tester asked a local 4b model for its knowledge cutoff and got "2026":
+      // it read today's date off the clock tool and took that as its cutoff.
+      '- Today\'s date (from your tools) is not your knowledge cutoff. Your training data ends earlier, and you do not know exactly when. If asked, say that, and say recent events may be missing.',
       '- Never claim a computer action happened unless a tool result in this conversation confirms it. Report failures as failures, not maybes.',
       '- Prefer checking over guessing: use your tools to look at the real task list, notes, or files before describing them.',
       '- Do what the request implies without asking permission for reversible steps. Ask a question only when genuinely blocked on a choice only he can make.',
