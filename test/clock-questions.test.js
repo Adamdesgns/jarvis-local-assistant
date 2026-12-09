@@ -121,3 +121,18 @@ test('finishing never closes a task that shares no real word', () => withStores(
   for (const query of ['that another time', 'the report', 'it']) assert.equal(tasks.find(query), null, query);
   assert.equal(tasks.find('calling the bank').title, 'Call the bank');
 }));
+
+// Review, 2026-12-09: a one-letter word counted as the start of any word, so
+// "forget about the boat" deleted "Plan B for the shop" for good, and
+// "finish the boat" closed a "Plan B" task.
+test('a one- or two-letter word only matches itself, never as the start of another', () => withStores((memory, tasks) => {
+  memory.add('Plan B for the shop');
+  memory.add('C drive is full');
+  assert.equal(memory.forget('forget about the boat'), null);
+  assert.equal(memory.forget('the car keys'), null);
+  assert.equal(memory.list().length, 2);
+  tasks.add({ title: 'Plan B' });
+  assert.equal(tasks.find('the boat'), null);
+  assert.equal(tasks.find('plan b').title, 'Plan B');
+  assert.equal(memory.forget('plan b').text, 'Plan B for the shop');
+}));
