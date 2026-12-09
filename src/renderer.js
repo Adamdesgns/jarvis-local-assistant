@@ -1840,10 +1840,76 @@ async function addSchedule() {
   showToast('Schedule added.');
 }
 
+// Workspaces are the user's own list (Settings > System). Until 0.20.4 there
+// were three hardcoded slots carrying the developer's project names.
 function updateFolderLabels() {
-  for (const name of ['anvil', 'the bench', 'adamscraft']) {
-    $(`folder-${name.replace(/\s/g, '-')}`).textContent = state.settings.projects?.[name] || 'Not assigned';
+  renderWorkspaces();
+}
+
+function selectProject(name) {
+  state.activeProject = name;
+  $('active-project').textContent = name.toUpperCase();
+  document.querySelectorAll('[data-project]').forEach((item) => item.classList.toggle('active', item.dataset.project === name));
+}
+
+function renderProjectSwitcher() {
+  const box = document.querySelector('[data-module="projects"] .project-list');
+  if (!box) return;
+  const projects = state.settings.projects || {};
+  if (state.activeProject !== 'general' && !Object.prototype.hasOwnProperty.call(projects, state.activeProject)) {
+    state.activeProject = 'general';
+    $('active-project').textContent = 'GENERAL';
   }
+  const make = (name, sub) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.project = name;
+    button.classList.toggle('active', name === state.activeProject);
+    const dot = document.createElement('i');
+    const label = document.createElement('span'); label.textContent = name.toUpperCase();
+    const tag = document.createElement('b'); tag.textContent = sub;
+    button.append(dot, label, tag);
+    return button;
+  };
+  const label = window.Workspaces ? window.Workspaces.folderLabel : () => '';
+  box.replaceChildren(make('general', 'PERSONAL'), ...Object.keys(projects).map((name) => make(name, label(projects[name]))));
+}
+
+async function chooseWorkspaceFolder(name) {
+  const selected = await window.jarvis.chooseFolder(`Choose the folder for the ${name} workspace`);
+  if (selected) { state.settings.projects[name] = selected; renderWorkspaces(); }
+}
+
+function renderWorkspaces() {
+  const list = $('workspace-list');
+  if (list) {
+    list.replaceChildren();
+    const projects = state.settings.projects || {};
+    const names = Object.keys(projects);
+    if (!names.length) {
+      const empty = document.createElement('p');
+      empty.className = 'workspace-empty';
+      empty.textContent = 'No workspaces yet. Name one below, then choose its folder.';
+      list.append(empty);
+    }
+    for (const name of names) {
+      const row = document.createElement('div'); row.className = 'folder-setting';
+      const copy = document.createElement('span');
+      const title = document.createElement('b'); title.textContent = name.toUpperCase();
+      const where = document.createElement('small'); where.textContent = projects[name] || 'Not assigned';
+      copy.append(title, where);
+      const actions = document.createElement('span'); actions.className = 'folder-actions';
+      const choose = document.createElement('button'); choose.type = 'button'; choose.textContent = 'CHOOSE';
+      choose.addEventListener('click', () => chooseWorkspaceFolder(name));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'folder-remove';
+      remove.textContent = '×'; remove.title = `Remove ${name.toUpperCase()}`; remove.setAttribute('aria-label', `Remove ${name} workspace`);
+      remove.addEventListener('click', () => { delete state.settings.projects[name]; renderWorkspaces(); });
+      actions.append(choose, remove);
+      row.append(copy, actions);
+      list.append(row);
+    }
+  }
+  renderProjectSwitcher();
 }
 
 // Settings tabs: every section in the dialog is tagged data-tab, and the strip
@@ -2009,6 +2075,7 @@ async function saveSettings(event) {
   };
   state.settings = await window.jarvis.saveSettings(patch);
   applyGlass(state.settings.windowGlass);
+  renderProjectSwitcher();
   // A rename changes the wake phrase everywhere it appears.
   applyWakeCopy();
   renderVoiceStatus(state.voiceStatus);
@@ -2162,9 +2229,27 @@ function bindEvents() {
     event.preventDefault(); const text = $('memory-input').value.trim(); if (!text) return;
     await window.jarvis.memories.add(text, state.activeProject); $('memory-input').value = ''; renderMemories(await window.jarvis.memories.list());
   });
-  document.querySelectorAll('[data-project]').forEach((button) => button.addEventListener('click', () => {
-    state.activeProject = button.dataset.project; $('active-project').textContent = state.activeProject.toUpperCase(); document.querySelectorAll('[data-project]').forEach((item) => item.classList.toggle('active', item === button));
-  }));
+  // Delegated: the workspace buttons are rebuilt whenever the list changes.
+  document.querySelector('[data-module="projects"] .project-list')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-project]');
+    if (button) selectProject(button.dataset.project);
+  });
+  // Not a <form>: the Settings dialog is already one, and HTML drops a form
+  // nested inside another, so Enter and the ADD button are wired by hand.
+  const addWorkspace = () => {
+    state.settings.projects = state.settings.projects || {};
+    const result = window.Workspaces.normalizeWorkspaceName($('workspace-name').value, state.settings.projects);
+    if (!result.ok) return showToast(result.error);
+    state.settings.projects[result.name] = '';
+    $('workspace-name').value = '';
+    renderWorkspaces();
+    chooseWorkspaceFolder(result.name);
+  };
+  $('workspace-add').addEventListener('click', addWorkspace);
+  $('workspace-name').addEventListener('keydown', (event) => {
+    // Enter here must add a workspace, not submit (and close) Settings.
+    if (event.key === 'Enter') { event.preventDefault(); addWorkspace(); }
+  });
   document.querySelectorAll('[data-command]').forEach((button) => button.addEventListener('click', () => executeCommand(button.dataset.command)));
 
   $('modules-button').addEventListener('click', () => $('module-drawer').classList.toggle('open'));
@@ -2347,10 +2432,6 @@ function bindEvents() {
     state.settings.cloudProvider = $('setting-cloud-provider').value;
   });
   $('get-ollama').addEventListener('click', () => window.jarvis.openOllamaDownload());
-  document.querySelectorAll('[data-folder]').forEach((button) => button.addEventListener('click', async () => {
-    const selected = await window.jarvis.chooseFolder(`Assign ${button.dataset.folder} workspace`);
-    if (selected) { state.settings.projects[button.dataset.folder] = selected; updateFolderLabels(); }
-  }));
   $('add-search-root').addEventListener('click', async () => {
     const selected = await window.jarvis.chooseFolder('Add a folder JARVIS may search');
     if (selected && !state.settings.searchRoots.includes(selected)) { state.settings.searchRoots.push(selected); renderSearchRoots(); }
@@ -2620,6 +2701,7 @@ async function initialize() {
     window.jarvisHologram?.applySettings({ skin: state.settings.orbSkin, color: state.settings.orbColor });
     applyGlass(state.settings.windowGlass);
     applySkin(state.settings.skin || 'classic');
+    renderProjectSwitcher();
     // Must come before renderModuleVisibility — that's what starts the rain.
     terminal.init();
     state.tasks = bootstrap.tasks;

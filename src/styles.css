@@ -185,7 +185,7 @@ button { cursor: pointer; }
 .memory-item b, .memory-item span, .activity-item b, .activity-item span { display: block }
 .memory-item b, .activity-item b { color: var(--text-primary); font-size: var(--text-base); font-weight: 400 }
 .memory-item span, .activity-item span { color: var(--text-muted); font-size: var(--text-xs); margin-top: 4px }
-.project-list { display: grid; gap: 6px }
+.project-list { display: grid; gap: 6px; align-content: start }
 .project-list button { height: 46px; display: grid; grid-template-columns: 12px 1fr auto; align-items: center; text-align: left; border: 1px solid var(--line); border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); padding: 0 var(--s3); transition: all var(--dur-fast) var(--ease) }
 .project-list button i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted) }
 .project-list button span { font: 500 var(--text-base)/1 var(--font) }
@@ -295,6 +295,11 @@ dialog::backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(10px) }
 .folder-setting b { color: var(--text-primary); font: 500 var(--text-base) var(--font) }
 .folder-setting small { margin: 3px 0 0; font-size: var(--text-xs) }
 .folder-setting button { border: 1px solid var(--line-accent); border-radius: var(--r-sm); background: transparent; color: var(--accent); font: 500 var(--text-xs) var(--font); padding: 7px 10px }
+.folder-actions { display: flex; gap: var(--s2) }
+.folder-setting button.folder-remove { border-color: var(--line); color: var(--danger); padding: 7px 9px }
+.folder-setting button.folder-remove:hover { border-color: var(--danger) }
+.workspace-empty { margin: 0; padding: var(--s2) 0; color: var(--text-muted); font-size: var(--text-sm) }
+.workspace-form { margin-top: var(--s3) }
 .wide-setting { grid-column: 1/-1 }
 /* Was an inline style attribute, which the page's CSP blocks â€” bullets and
    default list padding leaked through. Lives in CSS now. */

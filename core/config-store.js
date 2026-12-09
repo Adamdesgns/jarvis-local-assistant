@@ -8,7 +8,12 @@ function clone(value) {
 
 function mergeSettings(defaults, saved) {
   const result = { ...clone(defaults), ...(saved || {}) };
-  result.projects = { ...clone(defaults.projects), ...((saved || {}).projects || {}) };
+  // Workspaces are the user's list, taken as saved. Merging the defaults in
+  // here used to bring deleted or renamed names back on every launch.
+  const savedProjects = (saved || {}).projects;
+  result.projects = savedProjects && typeof savedProjects === 'object' && !Array.isArray(savedProjects)
+    ? clone(savedProjects)
+    : clone(defaults.projects || {});
   result.applications = { ...clone(defaults.applications), ...((saved || {}).applications || {}) };
   result.moduleLayout = { ...clone(defaults.moduleLayout), ...((saved || {}).moduleLayout || {}) };
   result.routines = { ...clone(defaults.routines || {}), ...((saved || {}).routines || {}) };
@@ -41,6 +46,21 @@ function mergeSettings(defaults, saved) {
   // launch, not for a machine that has been running JARVIS for weeks.
   if (Number(saved?.settingsVersion || 0) > 0 && Number(saved?.settingsVersion || 0) < 10 && !result.assistantNamedAt) {
     result.assistantNamedAt = new Date().toISOString();
+  }
+  // v11 stops shipping the developer's three project names as workspaces.
+  // Drop them from an upgraded install, but only where no folder was ever
+  // assigned: a name someone actually uses stays. A routine left pointing at
+  // a dropped name stops trying to open it.
+  if (Number(saved?.settingsVersion || 0) < 11) {
+    const dropped = ['anvil', 'the bench', 'adamscraft'].filter((name) => (
+      Object.prototype.hasOwnProperty.call(result.projects, name) && !result.projects[name]
+    ));
+    for (const name of dropped) delete result.projects[name];
+    for (const [routineName, routine] of Object.entries(result.routines || {})) {
+      if (Array.isArray(routine?.folders) && routine.folders.some((folder) => dropped.includes(folder))) {
+        result.routines[routineName] = { ...routine, folders: routine.folders.filter((folder) => !dropped.includes(folder)) };
+      }
+    }
   }
   //
   // Stamped from the defaults rather than a literal — this line was pinned to

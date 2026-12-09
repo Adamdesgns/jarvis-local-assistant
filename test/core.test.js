@@ -697,7 +697,8 @@ test('settings merge preserves nested defaults', () => {
   });
   assert.equal(merged.aiMode, 'local');
   assert.equal(merged.projects.anvil, 'C:\\Anvil');
-  assert.equal(merged.projects.adamscraft, '');
+  // Workspaces are the user's own list: no default names are merged back in.
+  assert.deepEqual(Object.keys(merged.projects), ['anvil']);
   assert.ok(merged.applications.chrome);
   assert.ok(merged.moduleLayout['file-explorer']);
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { ollamaUrl: 'http://bad-old-address:9999' }).ollamaUrl, 'http://127.0.0.1:11434');
