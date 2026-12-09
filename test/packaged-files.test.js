@@ -15,3 +15,25 @@ test('every preload script ships in the installer', () => {
   const missing = preloads.filter((name) => !build.files.includes(name));
   assert.deepEqual(missing, []);
 });
+
+// In an installed copy __dirname points inside app.asar. Electron's own fs can
+// read files in there, but PowerShell, Python and ffmpeg cannot: they need a
+// real file on disk. scripts/** is unpacked by asarUnpack, and packagedScript()
+// is the one place that knows where the unpacked copy lives. read-screen.ps1
+// and drive-screen.ps1 were wired with path.join(__dirname, 'scripts', ...),
+// so screen reading and driving failed for every installed user (0.20.3).
+test('main.js reaches scripts/ only through packagedScript()', () => {
+  const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  const fnStart = source.indexOf('function packagedScript(');
+  assert.ok(fnStart >= 0, 'packagedScript() is still defined in main.js');
+  const fnEnd = source.indexOf('\n}', fnStart);
+  const outside = source.slice(0, fnStart) + source.slice(fnEnd);
+  const offenders = outside.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /__dirname\s*,\s*['"`]scripts\b|__dirname\s*\+\s*['"`][\\/]?scripts\b|\$\{__dirname\}[\\/]scripts\b/.test(line));
+  assert.deepEqual(offenders, [], 'build scripts/ paths with packagedScript(), not __dirname');
+});
+
+test('scripts/ stays unpacked from the asar', () => {
+  assert.ok(build.asarUnpack.includes('scripts/**/*'));
+});
