@@ -50,3 +50,12 @@ test('the AI stream handler keeps its chunks out of the console', () => {
   const body = source.slice(start, source.indexOf('onAIStreamReset', start));
   assert.match(body, /setResponse\(state\.streamBuffer, \{ terminal: false \}\)/);
 });
+
+// Review follow-up: a tool round resets the stream with a status line, which is
+// screen chatter, not something he said.
+test('the stream reset status stays out of the console', () => {
+  const start = source.indexOf('window.jarvis.onAIStreamReset(');
+  assert.notEqual(start, -1);
+  const body = source.slice(start, start + 200);
+  assert.match(body, /setResponse\('Working with local tools…', \{ terminal: false \}\)/);
+});

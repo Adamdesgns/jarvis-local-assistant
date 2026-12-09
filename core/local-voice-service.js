@@ -50,6 +50,7 @@ class LocalVoiceService {
     this.buffer = '';
     this.settingUp = false;
     this.setupError = '';
+    this.diagnoseChild = null;
     this.status = { installed: false, running: false, wakeReady: false, message: 'Local voice not installed' };
   }
 
@@ -73,20 +74,20 @@ class LocalVoiceService {
     };
   }
 
-  // A running engine locks the very files setup replaces. This resolves once it
-  // has let go of them, and nothing can start it again until endSetup().
+  // A running engine locks the very files setup replaces, and so does a Voice
+  // Diagnostics check started just before setup. This resolves once both have
+  // let go (or after 3 s), and nothing can start either again until endSetup().
   async beginSetup() {
     this.settingUp = true;
     this.setupError = '';
-    const child = this.process;
-    if (!child) return;
+    const holding = [this.process, this.diagnoseChild].filter(Boolean);
+    if (!holding.length) return;
     let giveUp;
-    const gone = new Promise((resolve) => {
-      child.once('exit', resolve);
-      giveUp = setTimeout(resolve, 3000);
-    });
+    const gone = Promise.all(holding.map((child) => new Promise((resolve) => child.once('exit', resolve))));
+    const enough = new Promise((resolve) => { giveUp = setTimeout(resolve, 3000); });
     this.stop();
-    await gone;
+    try { this.diagnoseChild?.kill(); } catch {}
+    await Promise.race([gone, enough]);
     clearTimeout(giveUp);
   }
 
@@ -242,8 +243,10 @@ class LocalVoiceService {
       const finish = (extra) => {
         if (settled) return;
         settled = true;
+        if (this.diagnoseChild === child) this.diagnoseChild = null;
         resolve({ ...base, ...extra });
       };
+      this.diagnoseChild = child;
       const timeout = setTimeout(() => { child.kill(); finish({ statusMessage: 'The diagnostic check timed out.' }); }, 25000);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => { output += chunk; });

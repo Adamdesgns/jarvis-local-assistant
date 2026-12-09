@@ -2452,7 +2452,7 @@ function bindEvents() {
   });
   window.jarvis.onAIStreamReset(() => {
     state.streamBuffer = '';
-    setResponse('Working with local tools…');
+    setResponse('Working with local tools…', { terminal: false });
   });
   window.jarvis.onVoiceSetupProgress(({ line }) => {
     $('diag-repair').disabled = true;
