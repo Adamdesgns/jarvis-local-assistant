@@ -1,5 +1,23 @@
 # JARVIS Changelog
 
+## 0.20.4 — December 9, 2026
+
+### Fixed — JARVIS stopped talking after about 470 characters
+- Long answers (a speech, a list, a recipe) cut off mid-sentence with a click,
+  while the text on screen carried on. The neural voice can only say so much
+  in one go. Answers are now spoken in sentence-sized pieces, back to back,
+  and the next piece is made while the current one plays, so there is no gap.
+  He also starts talking sooner on long answers.
+
+### Fixed — the voice cache grew forever
+- Every new reply left a sound file in the `voice-cache` folder and nothing
+  ever removed them. The folder is now capped at 50 MB. Lines he says often
+  stay; old one-off replies are deleted first.
+
+### Changed — "What is your knowledge cutoff?"
+- A small local model would read today's date and call that its cutoff. He
+  is now told the clock is not his cutoff, and to say he isn't sure.
+
 ## 0.20.3 — December 8, 2026
 
 ### Fixed — JARVIS's own voice never loaded in an installed copy

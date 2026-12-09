@@ -147,3 +147,9 @@ test('forget needs at least one exact key word, not only a shared start', () => 
   assert.equal(memory.list().length, 2);
   assert.equal(memory.forget('what I said about calling mom').text, 'call mom about sunday');
 }));
+
+test('the brain is told the clock is not its knowledge cutoff', () => {
+  const { AIService } = require('../core/ai-service');
+  const prompt = AIService.prototype.prompt.call({}, { assistantName: 'JARVIS' }, {});
+  assert.match(prompt, /not your knowledge cutoff/);
+});

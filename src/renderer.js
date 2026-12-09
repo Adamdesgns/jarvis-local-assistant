@@ -514,13 +514,21 @@ function runSelfDestruct(effect) {
 //
 // Nothing here ever chooses silence: every failure path ends in speech.
 let currentSpeech = null;
+// Long replies play as a run of short pieces. Each new speak() or a barge-in
+// bumps speechRun, which tells a run still in progress to stop where it is;
+// finishCurrentPiece releases the piece that was playing so it does not wait
+// forever for an "ended" that pause() never fires.
+let speechRun = 0;
+let finishCurrentPiece = null;
 
 function stopCurrentSpeech() {
+  speechRun += 1;
   if (currentSpeech) {
     currentSpeech.pause();
     URL.revokeObjectURL(currentSpeech.src);
     currentSpeech = null;
   }
+  if (finishCurrentPiece) { finishCurrentPiece(false); finishCurrentPiece = null; }
   endSpeechVisuals();
 }
 
@@ -600,6 +608,9 @@ function speak(message) {
     return;
   }
   stopCurrentSpeech();
+  // A reply that fell back to the system voice must not talk over this one.
+  speechSynthesis?.cancel();
+  stopSpeechWatchdog();
   // Captions build word by word from silence — clear any full reply that
   // setResponse just parked under the orb so the words arrive as he says them.
   orbCaption('');
@@ -609,32 +620,77 @@ function speak(message) {
   });
 }
 
+// Kokoro says at most ~470 characters per render and drops the rest, so the
+// reply is cut at sentence ends (speech-chunks.js) and the pieces play back to
+// back. The next piece renders while the current one plays, so there is no
+// wait between them; the first piece is a single sentence so he starts fast.
 async function speakWithKokoro(message) {
-  const result = await window.jarvis.speak(message);
-  // An { ok:false } reply is a routine, expected outcome (the model takes a
-  // moment to load on launch), not an error worth showing anyone.
-  if (!result?.ok) { speakWithSystemVoice(message); return; }
+  const run = speechRun;
+  const pieces = window.SpeechChunks ? window.SpeechChunks.splitForSpeech(message) : [message];
+  if (!pieces.length) { if (!state.searchActive) setCoreState('ready'); return; }
+  const render = (text) => window.jarvis.speak(text).catch(() => null);
 
-  const blob = new Blob([result.wav], { type: 'audio/wav' });
-  const audio = new Audio(URL.createObjectURL(blob));
-  audio.volume = .92;
-  currentSpeech = audio;
+  let next = render(pieces[0]);
+  for (let i = 0; i < pieces.length; i += 1) {
+    const result = await next;
+    if (run !== speechRun) return;
+    // { ok:false } is routine (the model takes a moment to load on launch).
+    // Whatever is still unsaid goes to the system voice instead.
+    if (!result?.ok) {
+      endSpeechVisuals();
+      speakWithSystemVoice(i === 0 ? message : pieces.slice(i).join(' '));
+      return;
+    }
+    next = i + 1 < pieces.length ? render(pieces[i + 1]) : null;
+    const isLast = i === pieces.length - 1;
+    const played = await playSpeechPiece(result.wav, pieces[i], isLast ? message : null, i === 0);
+    if (run !== speechRun) return;
+    if (!played) {
+      endSpeechVisuals();
+      speakWithSystemVoice(pieces.slice(i).join(' '));
+      return;
+    }
+  }
+}
 
-  audio.onplay = () => {
-    setCoreState('speaking', 'LOCAL VOICE RESPONSE');
-    startSpeechVisuals(audio, message);
-  };
-  audio.onended = () => {
-    endSpeechVisuals(message);
-    if (currentSpeech === audio) { URL.revokeObjectURL(audio.src); currentSpeech = null; }
-    if (!state.searchActive) setCoreState('ready');
-  };
-  audio.onerror = () => {
-    endSpeechVisuals();
-    if (currentSpeech === audio) currentSpeech = null;
-    speakWithSystemVoice(message);
-  };
-  await audio.play();
+// Plays one piece. Resolves true when it finished, false if it could not play
+// or was stopped. fullMessage is set only on the last piece: that is when the
+// caption settles on the whole reply and the core goes back to ready.
+function playSpeechPiece(wav, text, fullMessage, isFirst) {
+  return new Promise((resolve) => {
+    const blob = new Blob([wav], { type: 'audio/wav' });
+    const audio = new Audio(URL.createObjectURL(blob));
+    audio.volume = .92;
+    currentSpeech = audio;
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (finishCurrentPiece === finish) finishCurrentPiece = null;
+      if (currentSpeech === audio) { URL.revokeObjectURL(audio.src); currentSpeech = null; }
+      resolve(ok);
+    };
+    finishCurrentPiece = finish;
+
+    audio.onplay = () => {
+      if (isFirst) setCoreState('speaking', 'LOCAL VOICE RESPONSE');
+      startSpeechVisuals(audio, text);
+    };
+    audio.onended = () => {
+      if (fullMessage) {
+        endSpeechVisuals(fullMessage);
+        if (!state.searchActive) setCoreState('ready');
+      } else {
+        // Between pieces: let the orb settle instead of holding mid-pulse.
+        window.jarvisHologram?.setAudioLevel(0);
+        window.JarvisDefense?.setOrbAudioLevel?.(0);
+        window.jarvis?.setUIAudio?.(0);
+      }
+      finish(true);
+    };
+    audio.onerror = () => finish(false);
+    audio.play().catch(() => finish(false));
+  });
 }
 
 function speakWithSystemVoice(message, retry = false) {
