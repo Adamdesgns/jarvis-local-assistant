@@ -65,8 +65,8 @@ This installs the free speech engine that runs on your own PC. Nothing you say l
 Without this, JARVIS still handles tasks, reminders, notes and files. Local chat lets you talk to him freely, all on your PC, for free.
 
 1. Download and install **[Ollama for Windows](https://ollama.com/download/windows)** (just click Next until it's done).
-2. Back in JARVIS, open **Settings** (⚙).
-3. Click **CONNECT / REPAIR OLLAMA**.
+2. Back in JARVIS, open **Settings** (⚙) and click the **BRAINS** tab.
+3. Click **CONNECT / REPAIR OLLAMA**. If it already says **OLLAMA CONNECTED**, you're done.
 4. JARVIS downloads its chat model (about 5 GB). Leave it running until it says **"connected and ready."**
 
 ---

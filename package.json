@@ -1,6 +1,6 @@
 {
   "name": "jarvis-local-assistant",
-  "version": "0.20.2",
+  "version": "0.20.3",
   "description": "A free, private, local Windows assistant for tasks, memory, and file finding.",
   "main": "main.js",
   "author": "Adam",
@@ -55,6 +55,7 @@
       "main.js",
       "preload.js",
       "preload-stop.js",
+      "preload-voice.js",
       "core/**/*",
       "src/**/*",
       "scripts/**/*",
