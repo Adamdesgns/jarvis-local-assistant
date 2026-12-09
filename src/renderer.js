@@ -118,10 +118,13 @@ function setCoreState(coreState, kicker) {
   window.jarvis.setUIState(coreState, kicker || labels[coreState]);
 }
 
-function setResponse(message) {
+function setResponse(message, { terminal: toTerminal = true } = {}) {
   $('jarvis-response').textContent = message;
   window.JarvisCommandCenter?.setResponse?.(message);
   showOrbReply(message);
+  // A streamed reply calls this once per chunk with the text so far; the
+  // console gets the finished reply once, when submitCommand returns it.
+  if (!toTerminal) return;
   // Everything JARVIS says also scrolls past in the console. Lines that start
   // with "› " are the echo of what you just asked, not his answer.
   const text = String(message || '');
@@ -2444,7 +2447,7 @@ function bindEvents() {
   });
   window.jarvis.onAIStream(({ piece }) => {
     state.streamBuffer = (state.streamBuffer || '') + piece;
-    setResponse(state.streamBuffer);
+    setResponse(state.streamBuffer, { terminal: false });
     setCoreState('speaking', 'LOCAL MODEL RESPONDING');
   });
   window.jarvis.onAIStreamReset(() => {
