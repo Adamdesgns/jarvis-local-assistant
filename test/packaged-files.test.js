@@ -42,15 +42,19 @@ test('scripts/ stays unpacked from the asar', () => {
 // build. After `electron-builder --win --dir`, every file main.js hands to a
 // program outside Node (PowerShell, Python) through packagedScript() must sit
 // on disk in app.asar.unpacked, because those programs cannot open a file
-// inside app.asar. Skipped when no unpacked build is present.
+// inside app.asar. Skipped when no unpacked build is present. A stale build can pass while
+// current source would fail: rebuild before trusting it.
 const unpacked = path.join(root, 'dist', 'win-unpacked', 'resources');
 test('every script main.js hands to an outside program exists outside the asar in the --dir build', {
   skip: !fs.existsSync(path.join(unpacked, 'app.asar')) && 'no dist/win-unpacked build here (run electron-builder --win --dir)'
 }, () => {
   const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  // packagedScript('x') directly, and runSetupScript({ script: 'x.ps1' }),
-  // which passes its script name on to packagedScript().
-  const names = [...source.matchAll(/packagedScript\('([^']+)'\)|script: '([^']+\.ps1)'/g)].map((match) => match[1] || match[2]);
+  // packagedScript('x') directly, and runSetupScript({ script: 'x' }), which
+  // passes its name on to packagedScript(). Any quote style. Plus the two files
+  // setup-local-voice.ps1 hands to pip from the same folder.
+  const names = [...source.matchAll(/packagedScript\(\s*['"`]([^'"`]+)['"`]\s*\)|\bscript:\s*['"`]([^'"`]+)['"`]/g)]
+    .map((match) => match[1] || match[2])
+    .concat(['local-voice-requirements.txt', 'local-voice-constraints.txt']);
   assert.ok(names.includes('read-screen.ps1') && names.includes('drive-screen.ps1') && names.includes('local_voice.py'),
     `expected the screen and voice scripts among ${names.join(', ')}`);
   const missing = names.filter((name) => !fs.existsSync(path.join(unpacked, 'app.asar.unpacked', 'scripts', name)));

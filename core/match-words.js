@@ -29,4 +29,10 @@ function matchScore(words, text) {
   return words.reduce((score, word) => score + (target.some((other) => sameWord(word, other)) ? 1 : 0), 0);
 }
 
-module.exports = { keyWords, matchScore };
+// How many of the request's key words appear in `text` exactly.
+function exactMatches(words, text) {
+  const target = new Set(keyWords(text));
+  return words.filter((word) => target.has(word)).length;
+}
+
+module.exports = { keyWords, matchScore, exactMatches };

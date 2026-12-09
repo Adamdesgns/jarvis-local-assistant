@@ -136,3 +136,14 @@ test('a one- or two-letter word only matches itself, never as the start of anoth
   assert.equal(tasks.find('plan b').title, 'Plan B');
   assert.equal(memory.forget('plan b').text, 'Plan B for the shop');
 }));
+
+// Review, 2026-12-09: forget deletes for good, so a word that only STARTS
+// another is not enough on its own: "forget the car" must not delete
+// "Card for mom". One exact key word in common is required.
+test('forget needs at least one exact key word, not only a shared start', () => withStores((memory) => {
+  memory.add('Card for mom');
+  memory.add('call mom about sunday');
+  assert.equal(memory.forget('the car'), null);
+  assert.equal(memory.list().length, 2);
+  assert.equal(memory.forget('what I said about calling mom').text, 'call mom about sunday');
+}));
