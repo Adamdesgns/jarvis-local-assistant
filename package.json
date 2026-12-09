@@ -55,6 +55,7 @@
       "main.js",
       "preload.js",
       "preload-stop.js",
+      "preload-voice.js",
       "core/**/*",
       "src/**/*",
       "scripts/**/*",

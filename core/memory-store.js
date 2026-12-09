@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { keyWords, matchScore } = require('./match-words');
 
 class MemoryStore {
   constructor(userDataPath) {
@@ -86,8 +87,15 @@ class MemoryStore {
     return added;
   }
 
+  // Forgetting is permanent, so it needs a real match: at least half the
+  // request's key words, never just a shared "it" or "the".
   forget(query) {
-    const match = this.search(query, 1)[0];
+    const words = keyWords(query);
+    if (!words.length) return null;
+    const match = this.items
+      .map((item) => ({ item, score: matchScore(words, item.text) }))
+      .filter((entry) => entry.score * 2 >= words.length && entry.score > 0)
+      .sort((a, b) => b.score - a.score)[0]?.item;
     if (!match) return null;
     this.remove(match.id);
     return match;

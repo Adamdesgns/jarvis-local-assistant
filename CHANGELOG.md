@@ -1,5 +1,23 @@
 # JARVIS Changelog
 
+## Unreleased
+
+### Fixed — JARVIS's own voice never loaded in an installed copy
+- The neural voice (Kokoro) sat on "LOADING VOICE MODEL…" forever, and every
+  reply fell back to a Windows voice. A file the voice needs was left out of the
+  installer. It only ever worked when run from source.
+
+### Fixed — "time" and "date" no longer hijack questions
+- Any sentence with the word "time" or "date" in it got the clock or the
+  calendar instead of an answer: "as of the date of your knowledge cutoff, who
+  was president?" answered with today's date. "Remember that the due date is
+  Friday" and "remind me to turn in my time sheet" were never saved. Now the
+  clock and calendar answer only when that is the whole question, including
+  "What time is it, Jarvis?" and a renamed assistant.
+- "Forget …" and "finish …" no longer act on a note or task that only shares a
+  word like "it" or "the" with what you said. "Forget it" could delete an
+  unrelated note for good.
+
 ## 0.20.2 — December 7, 2026
 
 ### Fixed — voice setup on PCs without Python 3.12

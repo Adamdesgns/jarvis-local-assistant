@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { keyWords, matchScore } = require('./match-words');
 
 const REPEAT_STEPS = { daily: 1, weekly: 7, monthly: 30 };
 
@@ -98,14 +99,14 @@ class TaskStore {
     return this.items.length !== before;
   }
 
+  // Closing a task must hit the one that was meant: no key word in common
+  // means no match, rather than whichever task happened to sort first.
   find(query) {
-    const terms = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+    const words = keyWords(query);
     return this.items
       .filter((task) => task.status === 'open')
-      .map((task) => ({
-        task,
-        score: terms.reduce((score, term) => score + (task.title.toLowerCase().includes(term) ? 1 : 0), 0)
-      }))
+      .map((task) => ({ task, score: matchScore(words, task.title) }))
+      .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)[0]?.task || null;
   }
 

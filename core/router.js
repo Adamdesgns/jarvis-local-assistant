@@ -63,6 +63,35 @@ function smallTalkReply(text) {
   return null;
 }
 
+// The scripted clock and calendar answer only when that is the WHOLE request.
+// Matching the bare words anywhere stole every sentence containing "time" or
+// "date" from the brain, the notes and the task list.
+//
+// The question is reduced to plain lowercase words first, then the ways people
+// lead into it ("hey Jarvis, can you tell me…") and trail off ("…right now,
+// Jarvis") are peeled away. Speech-to-text output has no reliable punctuation.
+function clockQuestion(text, assistantName) {
+  const words = (value) => String(value || '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const names = [...new Set(['jarvis', words(assistantName)].filter(Boolean))].join('|');
+  const asked = words(text)
+    .replace(new RegExp(`^(?:(?:hey|ok|okay|so|well|um|uh|alright|forget it|forget that|never ?mind|${names}) )+`), '')
+    .replace(new RegExp(`(?: (?:${names}|right now|now|here))+$`), '');
+  const lead = /^(?:(?:can|could|would) you\s+)?(?:tell me|give me|read me|do you know|do you have|any idea)\s+/;
+  return { bare: asked, asked: asked.replace(lead, '') };
+}
+
+function asksForTime(text, assistantName) {
+  const { bare, asked } = clockQuestion(text, assistantName);
+  if (bare === 'time') return true;
+  return /^(?:what time (?:is it|it is)(?: today)?|(?:whats |what is )?the (?:current )?time(?: and date)?|whats (?:the )?time|what is the time|what the time is|(?:whats |what is )?the date and time)$/.test(asked);
+}
+
+function asksForDate(text, assistantName) {
+  const { bare, asked } = clockQuestion(text, assistantName);
+  if (bare === 'date') return true;
+  return /^(?:(?:whats |what is )?(?:the |todays )(?:current )?date(?: today)?|(?:whats|what is) date|what (?:day|date)(?: of the week)? (?:is it|it is|is)(?: today)?|(?:whats|what is) today)$/.test(asked);
+}
+
 class CommandRouter {
   constructor({ config, tools, documents, ai, memory, tasks, log, cameras, claude, screen, hands, defense }) {
     this.config = config;
@@ -269,9 +298,9 @@ class CommandRouter {
       result = this.#result(smallTalk, 'local-core');
     } else if (/^(help|what can you do|show commands)$/i.test(text)) {
       result = this.#result('I can track work, remember notes, read and summarize documents, search inside files, create folders and reports, open apps, and safely organize approved folders.', 'local-core');
-    } else if (/\b(?:what(?:'s| is) the )?time\b/i.test(text)) {
+    } else if (asksForTime(text, settings.assistantName)) {
       result = this.#result(`It’s ${new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }).format(new Date())}.`, 'local-core');
-    } else if (/\b(?:what(?:'s| is) the )?date\b|\bwhat day is it\b/i.test(text)) {
+    } else if (asksForDate(text, settings.assistantName)) {
       result = this.#result(new Intl.DateTimeFormat([], { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()), 'local-core');
     } else if (/^(?:add (?:a )?task(?: to my list)?|remind me to)\s+(.+)/i.test(text)) {
       let title = text.match(/^(?:add (?:a )?task(?: to my list)?|remind me to)\s+(.+)/i)[1];
