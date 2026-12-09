@@ -65,3 +65,40 @@ test('folderLabel shows just the last folder name, for Windows and / paths', () 
   assert.equal(folderLabel('/home/tony/recipes'), 'RECIPES');
   assert.equal(folderLabel(''), 'NO FOLDER');
 });
+
+test('matchWorkspace: whole words, longest name first', () => {
+  const { matchWorkspace } = require('../src/workspaces');
+  assert.equal(matchWorkspace('open the home lab workspace', ['home', 'home lab']), 'home lab');
+  assert.equal(matchWorkspace('finish my homework', ['home']), null);
+  assert.equal(matchWorkspace('Garage notes', ['garage']), 'garage');
+  assert.equal(matchWorkspace('c++ notes', ['c++']), 'c++');
+  assert.equal(matchWorkspace('the home   lab', ['home lab']), 'home lab');
+  assert.equal(matchWorkspace('nothing here', ['garage']), null);
+});
+
+test('workspace names need at least 3 characters', () => {
+  const { normalizeWorkspaceName } = require('../src/workspaces');
+  assert.equal(normalizeWorkspaceName('it', {}).ok, false);
+  assert.equal(normalizeWorkspaceName('lab', {}).ok, true);
+});
+
+test('cleanWorkspaces tidies a hand-edited list; the name with a folder wins', () => {
+  const { cleanWorkspaces } = require('../src/workspaces');
+  assert.deepEqual(cleanWorkspaces({ ' Garage ': '', garage: 'C:\g', General: 'x', '': 'y', 'My   Shop': '' }), { garage: 'C:\g', 'my shop': '' });
+  assert.deepEqual(cleanWorkspaces(null), {});
+  assert.deepEqual(cleanWorkspaces(['a']), {});
+});
+
+test('dropLegacyWorkspaces keeps assigned names and trims routines', () => {
+  const { dropLegacyWorkspaces } = require('../src/workspaces');
+  const out = dropLegacyWorkspaces({ anvil: '', 'the bench': 'D:\bench', garage: '' }, { 'start work': { apps: ['chrome'], folders: ['anvil', 'garage'] } });
+  assert.deepEqual(out.projects, { 'the bench': 'D:\bench', garage: '' });
+  assert.deepEqual(out.routines['start work'].folders, ['garage']);
+});
+
+test('settings load tidies hand-edited workspace names', () => {
+  const { mergeSettings } = require('../core/config-store');
+  const { DEFAULT_SETTINGS } = require('../core/defaults');
+  const s = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 11, projects: { home: '', 'Home Lab': 'D:\lab' } });
+  assert.deepEqual(s.projects, { home: '', 'home lab': 'D:\lab' });
+});

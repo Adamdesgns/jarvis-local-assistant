@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DEFAULT_SETTINGS } = require('./defaults');
+const { cleanWorkspaces, dropLegacyWorkspaces } = require('../src/workspaces');
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -12,7 +13,7 @@ function mergeSettings(defaults, saved) {
   // here used to bring deleted or renamed names back on every launch.
   const savedProjects = (saved || {}).projects;
   result.projects = savedProjects && typeof savedProjects === 'object' && !Array.isArray(savedProjects)
-    ? clone(savedProjects)
+    ? cleanWorkspaces(savedProjects)
     : clone(defaults.projects || {});
   result.applications = { ...clone(defaults.applications), ...((saved || {}).applications || {}) };
   result.moduleLayout = { ...clone(defaults.moduleLayout), ...((saved || {}).moduleLayout || {}) };
@@ -52,15 +53,7 @@ function mergeSettings(defaults, saved) {
   // assigned: a name someone actually uses stays. A routine left pointing at
   // a dropped name stops trying to open it.
   if (Number(saved?.settingsVersion || 0) < 11) {
-    const dropped = ['anvil', 'the bench', 'adamscraft'].filter((name) => (
-      Object.prototype.hasOwnProperty.call(result.projects, name) && !result.projects[name]
-    ));
-    for (const name of dropped) delete result.projects[name];
-    for (const [routineName, routine] of Object.entries(result.routines || {})) {
-      if (Array.isArray(routine?.folders) && routine.folders.some((folder) => dropped.includes(folder))) {
-        result.routines[routineName] = { ...routine, folders: routine.folders.filter((folder) => !dropped.includes(folder)) };
-      }
-    }
+    Object.assign(result, dropLegacyWorkspaces(result.projects, result.routines));
   }
   //
   // Stamped from the defaults rather than a literal — this line was pinned to

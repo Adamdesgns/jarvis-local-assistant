@@ -222,11 +222,14 @@ async function connectAnthropic() {
   $('connect-anthropic').textContent = 'TESTING…';
   renderClaudeStatus(false, 'Testing Claude Cloud Brain…');
   try {
-    state.settings = await window.jarvis.saveSettings({
+    // Keep the folder list being edited: the saved copy coming back would
+    // otherwise replace it before SAVE SETTINGS.
+    const searchRoots = state.settings.searchRoots;
+    state.settings = { ...(await window.jarvis.saveSettings({
       aiMode: $('setting-ai-mode').value,
       anthropicModel: $('setting-anthropic-model').value,
       cloudProvider: 'anthropic'
-    });
+    })), searchRoots };
     $('setting-cloud-provider').value = 'anthropic';
     const result = await window.jarvis.saveAnthropicKey(key);
     $('setting-anthropic-key').value = '';
@@ -247,10 +250,11 @@ async function connectOpenAI() {
   $('connect-openai').textContent = 'TESTING…';
   renderCloudStatus(false, 'Testing OpenAI Cloud Brain…');
   try {
-    state.settings = await window.jarvis.saveSettings({
+    const searchRoots = state.settings.searchRoots;
+    state.settings = { ...(await window.jarvis.saveSettings({
       aiMode: $('setting-ai-mode').value,
       openaiModel: $('setting-openai-model').value
-    });
+    })), searchRoots };
     const result = await window.jarvis.saveOpenAIKey(key);
     $('setting-openai-key').value = '';
     renderCloudStatus(result.ok, result.message);
@@ -1899,6 +1903,7 @@ async function addSchedule() {
 // Workspaces are the user's own list (Settings > System). Until 0.20.4 there
 // were three hardcoded slots carrying the developer's project names.
 function updateFolderLabels() {
+  resetWorkspaceDraft();
   renderWorkspaces();
 }
 
@@ -1933,14 +1938,21 @@ function renderProjectSwitcher() {
 
 async function chooseWorkspaceFolder(name) {
   const selected = await window.jarvis.chooseFolder(`Choose the folder for the ${name} workspace`);
-  if (selected) { state.settings.projects[name] = selected; renderWorkspaces(); }
+  if (selected && state.workspaceDraft) { state.workspaceDraft[name] = selected; renderWorkspaces(); }
 }
 
-function renderWorkspaces() {
+// Settings edits a copy of the workspace list: SAVE SETTINGS writes it,
+// Cancel/Esc throws it away, and the Projects panel only changes on save.
+function resetWorkspaceDraft() {
+  state.workspaceDraft = { ...(state.settings.projects || {}) };
+}
+
+function renderWorkspaces(focusAfter) {
   const list = $('workspace-list');
   if (list) {
     list.replaceChildren();
-    const projects = state.settings.projects || {};
+    if (!state.workspaceDraft) resetWorkspaceDraft();
+    const projects = state.workspaceDraft;
     const names = Object.keys(projects);
     if (!names.length) {
       const empty = document.createElement('p');
@@ -1959,13 +1971,23 @@ function renderWorkspaces() {
       choose.addEventListener('click', () => chooseWorkspaceFolder(name));
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'folder-remove';
       remove.textContent = '×'; remove.title = `Remove ${name.toUpperCase()}`; remove.setAttribute('aria-label', `Remove ${name} workspace`);
-      remove.addEventListener('click', () => { delete state.settings.projects[name]; renderWorkspaces(); });
+      remove.addEventListener('click', () => {
+        const next = names[names.indexOf(name) + 1] || null;
+        delete state.workspaceDraft[name];
+        renderWorkspaces(next);
+      });
       actions.append(choose, remove);
+      row.dataset.workspace = name;
       row.append(copy, actions);
       list.append(row);
     }
+    // After a remove, keep keyboard focus in the list: the next row's ×, or
+    // the name box when the last row went.
+    if (focusAfter !== undefined) {
+      const nextRow = focusAfter && [...list.children].find((row) => row.dataset.workspace === focusAfter);
+      (nextRow ? nextRow.querySelector('.folder-remove') : $('workspace-name'))?.focus();
+    }
   }
-  renderProjectSwitcher();
 }
 
 // Settings tabs: every section in the dialog is tagged data-tab, and the strip
@@ -2126,7 +2148,7 @@ async function saveSettings(event) {
       autoCamera: $('setting-defense-camera').checked,
       rssFeeds: state.defenseFeeds || []
     },
-    projects: state.settings.projects,
+    projects: state.workspaceDraft || state.settings.projects,
     searchRoots: state.settings.searchRoots
   };
   state.settings = await window.jarvis.saveSettings(patch);
@@ -2293,10 +2315,10 @@ function bindEvents() {
   // Not a <form>: the Settings dialog is already one, and HTML drops a form
   // nested inside another, so Enter and the ADD button are wired by hand.
   const addWorkspace = () => {
-    state.settings.projects = state.settings.projects || {};
-    const result = window.Workspaces.normalizeWorkspaceName($('workspace-name').value, state.settings.projects);
+    if (!state.workspaceDraft) resetWorkspaceDraft();
+    const result = window.Workspaces.normalizeWorkspaceName($('workspace-name').value, state.workspaceDraft);
     if (!result.ok) return showToast(result.error);
-    state.settings.projects[result.name] = '';
+    state.workspaceDraft[result.name] = '';
     $('workspace-name').value = '';
     renderWorkspaces();
     chooseWorkspaceFolder(result.name);

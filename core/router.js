@@ -4,6 +4,7 @@ const { isBattleRequest, buildBattlePrompt } = require('./battle-mode');
 const { isDefenseRequest, isStandDown } = require('./defense-mode');
 const { matchQuip } = require('./quips');
 const { buildDrivePlan, describePlan } = require('./screen-planner');
+const { matchWorkspace } = require('../src/workspaces');
 
 // An approved drive plan must be exactly what was shown on the card — frozen
 // all the way down before it is stored, so nothing between approval and
@@ -41,7 +42,7 @@ function parseDueDate(text) {
 
 function detectProject(text, projects) {
   const lower = text.toLowerCase();
-  return Object.keys(projects || {}).find((name) => lower.includes(name)) || 'general';
+  return matchWorkspace(lower, Object.keys(projects || {})) || 'general';
 }
 
 function extractFileQuery(text) {
@@ -582,7 +583,7 @@ class CommandRouter {
         result = this.#result(`Opening applications needs you at the desk, sir — I've left it for you.`, 'windows', { success: false });
       } else {
         const target = cleanTarget(text.match(/^(?:open|launch|start)\s+(.+)/i)[1]);
-        const projectName = Object.keys(settings.projects || {}).find((name) => lower.includes(name));
+        const projectName = matchWorkspace(lower, Object.keys(settings.projects || {}));
         if (projectName && /\b(project|workspace|folder)\b/i.test(text)) {
           const action = await this.tools.openPath(settings.projects[projectName]);
           result = this.#result(action.ok ? `Opening the ${projectName} workspace.` : `${action.message} Assign that folder in Settings.`, 'files', { success: action.ok });
@@ -683,9 +684,7 @@ class CommandRouter {
   }
 
   #dashboardProject(text, settings) {
-    const lower = text.toLowerCase();
-    const names = Object.keys(settings.projects || {});
-    return names.find((name) => lower.includes(name)) || null;
+    return matchWorkspace(text, Object.keys(settings.projects || {}));
   }
 
   #matchRoutine(text, settings) {

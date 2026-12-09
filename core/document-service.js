@@ -5,6 +5,7 @@ const pdfParse = require('pdf-parse');
 const mammoth = require('mammoth');
 const AdmZip = require('adm-zip');
 const { XMLParser } = require('fast-xml-parser');
+const { matchWorkspace } = require('../src/workspaces');
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.log', '.js', '.ts', '.html', '.css', '.xml', '.yaml', '.yml']);
 const DOCUMENT_EXTENSIONS = new Set([...TEXT_EXTENSIONS, '.pdf', '.docx', '.xlsx']);
@@ -133,8 +134,9 @@ class DocumentService {
   resolveLocation(label = '') {
     const query = String(label).trim().toLowerCase().replace(/^(?:my|the)\s+/, '');
     const settings = this.config.getSettings();
-    const project = Object.entries(settings.projects || {}).find(([name, value]) => value && query.includes(name));
-    if (project) return project[1];
+    const projects = settings.projects || {};
+    const project = matchWorkspace(query, Object.keys(projects).filter((name) => projects[name]));
+    if (project) return projects[project];
     const roots = this.approvedRoots();
     const named = roots.find((root) => path.basename(root).toLowerCase() === query || query.includes(path.basename(root).toLowerCase()));
     if (named) return named;
