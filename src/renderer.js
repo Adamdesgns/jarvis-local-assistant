@@ -1264,9 +1264,11 @@ function renderVoiceStatus(status) {
   state.voiceStatus = status || {};
   const installed = Boolean(status?.installed);
   const running = Boolean(status?.running);
-  const wake = Boolean(status?.wakeReady);
+  const setupFailed = Boolean(status?.setupFailed);
+  // A failed setup never shows green, even if the old engine came back up.
+  const wake = Boolean(status?.wakeReady) && !setupFailed;
   $('voice-dot').style.background = wake ? '#61efb2' : running ? '#ffb21f' : '#ff665c';
-  $('voice-status').textContent = wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
+  $('voice-status').textContent = setupFailed ? 'VOICE SETUP FAILED · SEE SETTINGS' : wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
   $('local-voice-light').style.background = wake ? '#61efb2' : installed ? '#ffb21f' : '#ff665c';
   $('local-voice-title').textContent = wake ? `${wakePhrase()} IS ACTIVE` : installed ? 'LOCAL VOICE INSTALLED' : 'LOCAL VOICE NOT INSTALLED';
   $('local-voice-detail').textContent = status?.message || 'No API key or credits required.';

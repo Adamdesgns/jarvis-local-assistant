@@ -65,7 +65,11 @@ class LocalVoiceService {
       installed: fs.existsSync(this.pythonPath()),
       // Why setup failed outranks whatever the engine says when it comes back;
       // otherwise the reason is on screen for a second and gone.
-      message: this.setupError || this.status.message
+      message: this.setupError || this.status.message,
+      // The engine restarts after a failed setup and may still report wake
+      // ready from the old files; the lights must not turn green over a
+      // failure message.
+      setupFailed: Boolean(this.setupError)
     };
   }
 
@@ -219,6 +223,9 @@ class LocalVoiceService {
       checks: {}
     };
     if (!base.installed) return base;
+    // Starting python.exe from the environment setup is rebuilding would lock
+    // the very files the installer is replacing.
+    if (this.settingUp) return { ...base, statusMessage: 'Local voice is being set up. Run the check again when it finishes.' };
 
     const settings = this.config.getSettings();
     return new Promise((resolve) => {

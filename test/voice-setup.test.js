@@ -238,3 +238,48 @@ test('voice setup: waits for the running engine to let go of its files', () => w
     assert.ok(engine.exitCode !== null || engine.signalCode !== null, 'the engine is gone before setup begins');
   } finally { engine.kill(); }
 }));
+
+// Bugbot, PR 7: the speech check runs after the models are on disk, so a
+// failure there is not the internet. It used to say it was.
+test('voice setup: a failed speech check does not blame the internet', windows, () => {
+  const run = runSetup({ tools: ['py'], py312: true, env: { FAKE_PREPARE_EXIT: '3' } });
+  assertFailed(run, /could not turn speech into text/);
+  assert.doesNotMatch(setupFailureReason(run.output), /internet/i);
+});
+
+test('voice setup: the speech-check exit code matches between local_voice.py and setup', () => {
+  const python = fs.readFileSync(path.join(root, 'scripts', 'local_voice.py'), 'utf8');
+  const setup = fs.readFileSync(script, 'utf8');
+  const code = python.match(/^SPEECH_CHECK_FAILED = (\d+)\r?$/m);
+  assert.ok(code, 'local_voice.py defines SPEECH_CHECK_FAILED');
+  assert.ok(setup.includes(`$LASTEXITCODE -eq ${code[1]})`), `setup-local-voice.ps1 checks exit ${code[1]}`);
+  assert.match(python, /sys\.exit\(SPEECH_CHECK_FAILED\)/);
+});
+
+// Bugbot, PR 7: after a failed setup the old engine can start again and say
+// wake ready, which turned the main voice light green over the failure.
+test('voice setup: status says setup failed until the next setup starts', () => withVoice(async (voice) => {
+  await voice.beginSetup();
+  voice.endSetup('Voice setup stopped: no internet.');
+  assert.equal(voice.getStatus().setupFailed, true);
+  await voice.beginSetup();
+  assert.equal(voice.getStatus().setupFailed, false);
+  voice.endSetup('');
+  assert.equal(voice.getStatus().setupFailed, false);
+}));
+
+test('voice light: a failed setup never shows green', () => {
+  const renderer = fs.readFileSync(path.join(root, 'src', 'renderer.js'), 'utf8');
+  const body = renderer.slice(renderer.indexOf('function renderVoiceStatus('), renderer.indexOf('async function startRecording('));
+  assert.match(body, /const wake = Boolean\(status\?\.wakeReady\) && !setupFailed;/);
+});
+
+// Bugbot, PR 7: Voice Diagnostics started python.exe from the environment
+// setup was rebuilding, which can lock its files mid-install.
+test('voice diagnostics: does not start python while setup is running', () => withVoice(async (voice) => {
+  await voice.beginSetup();
+  const result = await voice.diagnose();
+  assert.match(result.statusMessage, /being set up/);
+  assert.deepEqual(result.checks, {});
+  voice.endSetup('');
+}));

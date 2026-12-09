@@ -86,7 +86,10 @@ if ($LASTEXITCODE -ne 0) { throw "The free voice components could not be install
 # so the copy stays neutral.
 Write-Host "Downloading the wake-word and speech models..." -ForegroundColor Cyan
 & $VenvPython (Join-Path $SourceRoot "local_voice.py") --prepare
-if ($LASTEXITCODE -ne 0) { throw "The speech models could not be downloaded or started. This is usually the internet connection. Check it, then run this again." }
+# Exit 3 is local_voice.py's SPEECH_CHECK_FAILED: the models downloaded fine
+# but could not turn speech into text, so the internet is not the cause.
+if ($LASTEXITCODE -eq 3) { throw "The speech models downloaded but could not turn speech into text on this PC. Copy the diagnostic report and send it to support." }
+if ($LASTEXITCODE -ne 0) { throw "The speech models could not be downloaded. This is usually the internet connection. Check it, then run this again." }
 
 Write-Host ""
 Write-Host "LOCAL VOICE IS READY." -ForegroundColor Green
