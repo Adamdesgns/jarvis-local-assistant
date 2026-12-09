@@ -37,3 +37,22 @@ test('main.js reaches scripts/ only through packagedScript()', () => {
 test('scripts/ stays unpacked from the asar', () => {
   assert.ok(build.asarUnpack.includes('scripts/**/*'));
 });
+
+// Q3 (2026-12-09): the check above reads source; this one reads the real
+// build. After `electron-builder --win --dir`, every file main.js hands to a
+// program outside Node (PowerShell, Python) through packagedScript() must sit
+// on disk in app.asar.unpacked, because those programs cannot open a file
+// inside app.asar. Skipped when no unpacked build is present.
+const unpacked = path.join(root, 'dist', 'win-unpacked', 'resources');
+test('every script main.js hands to an outside program exists outside the asar in the --dir build', {
+  skip: !fs.existsSync(path.join(unpacked, 'app.asar')) && 'no dist/win-unpacked build here (run electron-builder --win --dir)'
+}, () => {
+  const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  // packagedScript('x') directly, and runSetupScript({ script: 'x.ps1' }),
+  // which passes its script name on to packagedScript().
+  const names = [...source.matchAll(/packagedScript\('([^']+)'\)|script: '([^']+\.ps1)'/g)].map((match) => match[1] || match[2]);
+  assert.ok(names.includes('read-screen.ps1') && names.includes('drive-screen.ps1') && names.includes('local_voice.py'),
+    `expected the screen and voice scripts among ${names.join(', ')}`);
+  const missing = names.filter((name) => !fs.existsSync(path.join(unpacked, 'app.asar.unpacked', 'scripts', name)));
+  assert.deepEqual(missing, [], 'these would fail in an installed copy');
+});
