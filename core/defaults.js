@@ -8,7 +8,7 @@ function windowsHomeFolder(name) {
 }
 
 const DEFAULT_SETTINGS = {
-  settingsVersion: 10,
+  settingsVersion: 11,
   profileName: 'User',
   assistantName: 'JARVIS',
   // When the assistant was named on first run ('' = never asked). The stamp,
@@ -152,11 +152,9 @@ const DEFAULT_SETTINGS = {
     windowsHomeFolder('Desktop'),
     windowsHomeFolder('Downloads')
   ],
-  projects: {
-    anvil: '',
-    'the bench': '',
-    adamscraft: ''
-  },
+  // Empty on purpose: workspaces are the user's own list, added in Settings.
+  // (Until v11 three of the developer's project names shipped here.)
+  projects: {},
   applications: {
     explorer: { command: 'explorer.exe', aliases: ['files', 'file explorer'] },
     chrome: { command: 'chrome.exe', aliases: ['google chrome', 'browser'] },
@@ -172,7 +170,7 @@ const DEFAULT_SETTINGS = {
   },
   focusApps: ['chrome', 'vs code'],
   routines: {
-    'start work': { apps: ['chrome'], folders: ['anvil'] }
+    'start work': { apps: ['chrome'], folders: [] }
   },
   personality: 'Witty, composed, loyal, and lightly sarcastic. Reads like a sharp human assistant with dry humor, never like a chatbot or movie script. Casual greetings get casual answers before any offer to help.'
 };

@@ -336,7 +336,11 @@ class ToolService {
     const settings = this.config.getSettings();
     const roots = settings.searchRoots || [];
     const projectTerms = new Set(Object.keys(settings.projects || {}).flatMap((name) => name.split(/[^a-z0-9]+/).filter(Boolean)));
-    const contentTerms = terms.filter((term) => !projectTerms.has(term));
+    // Workspace-name words say WHERE to look, not what to find, so they are
+    // set aside, unless that leaves nothing ("find invoices" with a workspace
+    // called "invoices" still searches for invoices).
+    const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
+    const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
     const results = [];
     const deadline = Date.now() + 15000;
     let scannedFolders = 0;

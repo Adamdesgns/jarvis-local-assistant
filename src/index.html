@@ -109,10 +109,7 @@
         <article class="module hidden-module" data-module="projects">
           <header class="module-header drag-handle"><div><span>Context</span><h2>Projects</h2></div><div class="module-actions"><button data-maximize title="Maximize">⛶</button><button data-collapse>−</button><button data-hide>×</button></div></header>
           <div class="module-content project-list">
-            <button data-project="general" class="active"><i></i><span>GENERAL</span><b>PERSONAL</b></button>
-            <button data-project="anvil"><i></i><span>ANVIL</span><b>BUSINESS</b></button>
-            <button data-project="the bench"><i></i><span>THE BENCH</span><b>MARKETS</b></button>
-            <button data-project="adamscraft"><i></i><span>ADAMSCRAFT</span><b>BUILD</b></button>
+            <button type="button" data-project="general" class="active"><i></i><span>GENERAL</span><b>PERSONAL</b></button>
           </div>
           <i class="resize-handle"></i>
         </article>
@@ -521,9 +518,9 @@
           </section>
           <section data-tab="system">
             <h3>PROJECT WORKSPACES</h3>
-            <div class="folder-setting"><span><b>ANVIL</b><small id="folder-anvil">Not assigned</small></span><button type="button" data-folder="anvil">CHOOSE</button></div>
-            <div class="folder-setting"><span><b>THE BENCH</b><small id="folder-the-bench">Not assigned</small></span><button type="button" data-folder="the bench">CHOOSE</button></div>
-            <div class="folder-setting"><span><b>ADAMSCRAFT</b><small id="folder-adamscraft">Not assigned</small></span><button type="button" data-folder="adamscraft">CHOOSE</button></div>
+            <div id="workspace-list" class="workspace-list"></div>
+            <div id="workspace-form" class="inline-entry workspace-form"><input id="workspace-name" maxlength="40" placeholder="New workspace name…" aria-label="New workspace name"><button type="button" id="workspace-add">ADD</button></div>
+            <small>Say "open the garage workspace" and JARVIS opens its folder.</small>
           </section>
           <section class="wide-setting" data-tab="system">
             <h3>FOLDERS JARVIS MAY SEARCH</h3>
@@ -661,6 +658,7 @@
     <script src="settings-tabs.js"></script>
     <script src="orb-voice.js"></script>
     <script src="speech-chunks.js"></script>
+    <script src="workspaces.js"></script>
     <script src="glass.js"></script>
     <script src="terminal-log.js"></script>
     <script src="terminal-ui.js"></script>

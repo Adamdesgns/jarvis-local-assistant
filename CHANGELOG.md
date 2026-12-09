@@ -1,5 +1,18 @@
 # JARVIS Changelog
 
+## 0.20.5 — December 9, 2026
+
+### Fixed — workspace names kept coming back
+- Every copy of JARVIS came with three workspace names built in, and they
+  came back every time he started, so renaming or removing one never stuck.
+  Workspaces are now your own list: in **Settings > System**, type a name
+  and click **ADD**, **CHOOSE** its folder, or **×** to remove it. The
+  Projects panel shows the same list.
+- Upgrading removes the three old names only if you never gave them a
+  folder. A name you use stays.
+- Tip: JARVIS rewrites `settings.json` whenever he saves, so only edit that
+  file by hand with him fully closed.
+
 ## 0.20.4 — December 9, 2026
 
 ### Fixed — JARVIS stopped talking after about 470 characters

@@ -31,6 +31,7 @@ const { BROWSER_PARTITION, sanitizeWebviewParams, isNavigationAllowed, decidePer
 const { FolderWatchService } = require('./core/folder-watch');
 const { AutonomyService } = require('./core/autonomy-service');
 const { checkForUpdate } = require('./core/update-check');
+const Workspaces = require('./src/workspaces');
 const updateRepo = require('./package.json').updateRepo || '';
 const proBuyUrl = require('./package.json').proBuyUrl || '';
 const { buildToolRegistry } = require('./core/tool-registry');
@@ -1152,11 +1153,22 @@ function setupIpc() {
     // Restore only non-secret preferences (projects, roots, routines, etc.).
     if (payload.settings) {
       const s = payload.settings;
-      config.updateSettings({
-        projects: s.projects, searchRoots: s.searchRoots, pinnedFolders: s.pinnedFolders,
+      const patch = {
+        searchRoots: s.searchRoots, pinnedFolders: s.pinnedFolders,
         watchedFolders: s.watchedFolders, routines: s.routines, focusApps: s.focusApps,
         profileName: s.profileName
-      });
+      };
+      // A backup without a workspace list leaves the current one alone. One
+      // from before 0.20.5 gets the same cleanup an upgrade does.
+      if (s.projects && typeof s.projects === 'object' && !Array.isArray(s.projects)) {
+        patch.projects = Workspaces.cleanWorkspaces(s.projects);
+        if (Number(s.settingsVersion || 0) < 11) {
+          const cleaned = Workspaces.dropLegacyWorkspaces(patch.projects, s.routines);
+          patch.projects = cleaned.projects;
+          if (s.routines) patch.routines = cleaned.routines;
+        }
+      }
+      config.updateSettings(patch);
     }
     folderWatch.start();
     return { ok: true, message: `Imported ${addedTasks} task${addedTasks === 1 ? '' : 's'} and ${addedMemories} note${addedMemories === 1 ? '' : 's'}, and restored your folders and routines.`, tasks: tasks.list(), memories: memory.list(100) };
