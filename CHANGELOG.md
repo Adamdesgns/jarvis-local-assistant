@@ -1,6 +1,6 @@
 # JARVIS Changelog
 
-## Unreleased
+## 0.20.3 — December 8, 2026
 
 ### Fixed — JARVIS's own voice never loaded in an installed copy
 - The neural voice (Kokoro) sat on "LOADING VOICE MODEL…" forever, and every
