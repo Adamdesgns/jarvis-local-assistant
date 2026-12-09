@@ -13,6 +13,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { BrowserWindow, ipcMain, app } = require('electron');
+const { splitForSpeech, joinWavs } = require('../src/speech-chunks');
 
 const MODEL_ID = 'onnx-community/Kokoro-82M-ONNX';
 
@@ -25,6 +26,16 @@ const DTYPE = 'fp32';
 // or the worker died mid-request; fail over to the system voice rather than
 // leaving the caller waiting forever on a promise that will not settle.
 const REQUEST_TIMEOUT_MS = 30000;
+
+// The voice cache used to keep every WAV forever: each new reply added a file
+// and nothing ever removed one (a tester found the folder growing). Now it is
+// capped. A cached line is "touched" each time it is played, so the stock
+// lines he says constantly stay newest and the one-off replies age out first.
+// 50 MB is about nine minutes of audio.
+const CACHE_MAX_BYTES = 50 * 1024 * 1024;
+// Pruning reads the whole folder, so do it at launch and every so many new
+// files rather than after every single reply.
+const PRUNE_EVERY_WRITES = 25;
 
 // ---------------------------------------------------------------------------
 // Pure decision functions — unit-tested in test/voice-service.test.js without
@@ -71,6 +82,22 @@ function speakableText(message) {
     .trim();
 }
 
+// Which cache files to delete so the folder fits under maxBytes: least
+// recently used first. Only .wav files are considered; anything else in the
+// folder is not ours to remove.
+function cacheFilesToDelete(entries, maxBytes = CACHE_MAX_BYTES) {
+  const wavs = (entries || []).filter((entry) => /\.wav$/i.test(entry.name));
+  let total = wavs.reduce((sum, entry) => sum + (entry.size || 0), 0);
+  if (total <= maxBytes) return [];
+  const doomed = [];
+  for (const entry of [...wavs].sort((a, b) => (a.mtimeMs || 0) - (b.mtimeMs || 0))) {
+    if (total <= maxBytes) break;
+    doomed.push(entry.name);
+    total -= entry.size || 0;
+  }
+  return doomed;
+}
+
 // ---------------------------------------------------------------------------
 
 class VoiceService {
@@ -87,6 +114,28 @@ class VoiceService {
     this.nextId = 1;
     this.queue = Promise.resolve();
     this.registered = false;
+    this.writesSincePrune = 0;
+  }
+
+  // Trim the cache to its cap. Never throws: a cache that cannot be pruned is
+  // a disk-space nuisance, not a reason for JARVIS to stop talking.
+  pruneCache(maxBytes = CACHE_MAX_BYTES) {
+    this.writesSincePrune = 0;
+    try {
+      const entries = fs.readdirSync(this.cacheDir).map((name) => {
+        try {
+          const stat = fs.statSync(path.join(this.cacheDir, name));
+          return stat.isFile() ? { name, size: stat.size, mtimeMs: stat.mtimeMs } : null;
+        } catch { return null; }
+      }).filter(Boolean);
+      const doomed = cacheFilesToDelete(entries, maxBytes);
+      for (const name of doomed) {
+        try { fs.unlinkSync(path.join(this.cacheDir, name)); } catch { /* in use or gone: skip it */ }
+      }
+      return doomed.length;
+    } catch {
+      return 0;
+    }
   }
 
   status() {
@@ -134,6 +183,9 @@ class VoiceService {
     if (this.window && !this.window.isDestroyed()) return;
     this.#registerIpc();
     fs.mkdirSync(this.cacheDir, { recursive: true });
+    // Off the launch path: the first run after upgrading may find a large
+    // pile of old files, and launch should not wait on deleting them.
+    setTimeout(() => this.pruneCache(), 15000).unref?.();
 
     this.window = new BrowserWindow({
       show: false,
@@ -212,10 +264,39 @@ class VoiceService {
       return { ok: false, error: this.lastError || 'kokoro unavailable', fallback: true };
     }
 
+    // Kokoro drops everything past ~510 phoneme tokens, so a long reply is
+    // rendered in sentence-sized pieces and stitched into one WAV. The desktop
+    // already sends one piece at a time (so he starts talking sooner); this
+    // path is what keeps the phone, and any other caller, from being cut off.
+    const chunks = splitForSpeech(spoken);
+    if (chunks.length <= 1) return this.#synthesizeOne(spoken, voice);
+
+    const wavs = [];
+    let ms = 0;
+    for (const chunk of chunks) {
+      const part = await this.#synthesizeOne(chunk, voice);
+      if (!part.ok) return part;
+      wavs.push(part.wav);
+      ms += part.ms || 0;
+    }
+    try {
+      return { ok: true, wav: joinWavs(wavs), voice, ms, cached: false };
+    } catch (error) {
+      return { ok: false, error: `could not join speech: ${error?.message || error}`, fallback: true };
+    }
+  }
+
+  // One piece, short enough for a single Kokoro render.
+  async #synthesizeOne(spoken, voice) {
     const key = cacheKeyFor(voice, spoken);
     const cached = this.#cacheFile(key);
     try {
-      if (fs.existsSync(cached)) return { ok: true, wav: fs.readFileSync(cached), cached: true, voice };
+      if (fs.existsSync(cached)) {
+        const wav = fs.readFileSync(cached);
+        // Mark it recently used so pruning keeps it.
+        try { const now = new Date(); fs.utimesSync(cached, now, now); } catch { /* read-only is fine */ }
+        return { ok: true, wav, cached: true, voice };
+      }
     } catch { /* a bad cache entry must never break speech */ }
 
     // Serialize: two concurrent GPU renders contend and both get slower. The
@@ -242,6 +323,8 @@ class VoiceService {
     const wav = Buffer.from(result.wav);
     try {
       fs.writeFileSync(this.#cacheFile(key), wav);
+      this.writesSincePrune += 1;
+      if (this.writesSincePrune >= PRUNE_EVERY_WRITES) this.pruneCache();
     } catch { /* cache is an optimisation, not a requirement */ }
 
     return { ok: true, wav, voice, ms: result.ms, cached: false };
@@ -266,6 +349,8 @@ class VoiceService {
 module.exports = {
   VoiceService,
   cacheKeyFor,
+  cacheFilesToDelete,
+  CACHE_MAX_BYTES,
   isAudioUsable,
   shouldFallback,
   speakableText,
