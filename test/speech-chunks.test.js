@@ -106,3 +106,19 @@ test('joinWavs refuses files that do not match, rather than making noise', () =>
   assert.throws(() => joinWavs([wav([0.1], 24000), wav([0.1], 16000)]), /format/);
   assert.throws(() => joinWavs([Buffer.from('not a wav at all, honest')]), /WAV/);
 });
+
+// Review findings, 0.20.4.
+test('pieces with nothing to say (code fences, rules, emoji) are dropped', () => {
+  const reply = '```\nconst x = 1;\n```\n---\nDone. That fixed it.';
+  const chunks = splitForSpeech(reply);
+  for (const chunk of chunks) assert.match(chunk, /[\p{L}\p{N}]/u);
+  assert.ok(chunks.join(' ').includes('Done. That fixed it.'));
+  assert.deepEqual(splitForSpeech('*** --- 🎉'), []);
+});
+
+test('a numbered list does not start with a one-word piece', () => {
+  const list = Array.from({ length: 12 }, (_, i) => `${i + 1}. Step ${i + 1} is to tighten the next bolt on the flange.`).join(' ');
+  const [first] = splitForSpeech(list);
+  assert.ok(first.length >= 40, `first piece was only "${first}"`);
+  assert.ok(first.length <= 120);
+});

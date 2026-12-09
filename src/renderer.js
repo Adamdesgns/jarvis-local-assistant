@@ -605,6 +605,9 @@ function speak(message) {
     return;
   }
   stopCurrentSpeech();
+  // A reply that fell back to the system voice must not talk over this one.
+  speechSynthesis?.cancel();
+  stopSpeechWatchdog();
   // Captions build word by word from silence — clear any full reply that
   // setResponse just parked under the orb so the words arrive as he says them.
   orbCaption('');
@@ -674,6 +677,11 @@ function playSpeechPiece(wav, text, fullMessage, isFirst) {
       if (fullMessage) {
         endSpeechVisuals(fullMessage);
         if (!state.searchActive) setCoreState('ready');
+      } else {
+        // Between pieces: let the orb settle instead of holding mid-pulse.
+        window.jarvisHologram?.setAudioLevel(0);
+        window.JarvisDefense?.setOrbAudioLevel?.(0);
+        window.jarvis?.setUIAudio?.(0);
       }
       finish(true);
     };

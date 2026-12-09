@@ -183,7 +183,9 @@ class VoiceService {
     if (this.window && !this.window.isDestroyed()) return;
     this.#registerIpc();
     fs.mkdirSync(this.cacheDir, { recursive: true });
-    this.pruneCache();
+    // Off the launch path: the first run after upgrading may find a large
+    // pile of old files, and launch should not wait on deleting them.
+    setTimeout(() => this.pruneCache(), 15000).unref?.();
 
     this.window = new BrowserWindow({
       show: false,

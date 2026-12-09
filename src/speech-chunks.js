@@ -14,6 +14,13 @@
   // ("1863" -> "eighteen sixty-three"), so stay well under the ~470 where the
   // cut was heard rather than right up against it.
   const MAX_CHUNK = 300;
+  // The first piece is kept short so the first sound comes quickly, but not
+  // so short ("1.", "Sure!") that the next render cannot finish while it
+  // plays: pack whole sentences up to this length.
+  const FIRST_CHUNK = 120;
+  // A piece with no letter or digit ("```", "---", "🎉") has nothing to say,
+  // and an empty render was enough to switch Kokoro off for the session.
+  const SAYABLE = /[\p{L}\p{N}]/u;
 
   // A sentence ends at . ! ? or … (plus any closing quote or bracket) followed
   // by whitespace, or at a line break. "3.5" and "4:12" are not sentence ends.
@@ -50,14 +57,20 @@
   }
 
   function splitForSpeech(text, max = MAX_CHUNK) {
-    const sentences = String(text || '').split(SENTENCE_BREAK).map((s) => s.trim()).filter(Boolean);
-    const pieces = sentences.flatMap((sentence) => units(sentence, max));
+    const sentences = String(text || '').split(SENTENCE_BREAK).map((s) => s.trim()).filter((s) => SAYABLE.test(s));
+    const pieces = sentences.flatMap((sentence) => units(sentence, max)).filter((piece) => SAYABLE.test(piece));
     if (!pieces.length) return [];
     const all = pack(pieces, max);
     if (all.length === 1) return all;
-    // A long reply: the first chunk is one piece on its own so the first
-    // sound arrives after one short render instead of a full 300 characters.
-    return [pieces[0], ...pack(pieces.slice(1), max)];
+    // A long reply: a short first chunk so the first sound arrives after one
+    // quick render instead of a full 300 characters.
+    let first = pieces[0];
+    let next = 1;
+    while (next < pieces.length && first.length + 1 + pieces[next].length <= FIRST_CHUNK) {
+      first += ` ${pieces[next]}`;
+      next += 1;
+    }
+    return [first, ...pack(pieces.slice(next), max)];
   }
 
   // ---- WAV stitching (main process only) ----
