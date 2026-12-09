@@ -84,15 +84,15 @@ test('workspace names need at least 3 characters', () => {
 
 test('cleanWorkspaces tidies a hand-edited list; the name with a folder wins', () => {
   const { cleanWorkspaces } = require('../src/workspaces');
-  assert.deepEqual(cleanWorkspaces({ ' Garage ': '', garage: 'C:\g', General: 'x', '': 'y', 'My   Shop': '' }), { garage: 'C:\g', 'my shop': '' });
+  assert.deepEqual(cleanWorkspaces({ ' Garage ': '', garage: 'C:/g', General: 'x', '': 'y', 'My   Shop': '' }), { garage: 'C:/g', 'my shop': '' });
   assert.deepEqual(cleanWorkspaces(null), {});
   assert.deepEqual(cleanWorkspaces(['a']), {});
 });
 
 test('dropLegacyWorkspaces keeps assigned names and trims routines', () => {
   const { dropLegacyWorkspaces } = require('../src/workspaces');
-  const out = dropLegacyWorkspaces({ anvil: '', 'the bench': 'D:\bench', garage: '' }, { 'start work': { apps: ['chrome'], folders: ['anvil', 'garage'] } });
-  assert.deepEqual(out.projects, { 'the bench': 'D:\bench', garage: '' });
+  const out = dropLegacyWorkspaces({ anvil: '', 'the bench': 'D:/bench', garage: '' }, { 'start work': { apps: ['chrome'], folders: ['anvil', 'garage'] } });
+  assert.deepEqual(out.projects, { 'the bench': 'D:/bench', garage: '' });
   assert.deepEqual(out.routines['start work'].folders, ['garage']);
 });
 
@@ -101,4 +101,11 @@ test('settings load tidies hand-edited workspace names', () => {
   const { DEFAULT_SETTINGS } = require('../core/defaults');
   const s = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 11, projects: { home: '', 'Home Lab': 'D:\lab' } });
   assert.deepEqual(s.projects, { home: '', 'home lab': 'D:\lab' });
+});
+
+test('settings load keeps long names and points routines at tidied names', () => {
+  const long = 'x'.repeat(45);
+  const s = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 11, projects: { [long]: 'C:/x', 'Home Lab': 'D:/lab' }, routines: { morning: { apps: [], folders: ['Home Lab', 'C:/other'] } } });
+  assert.equal(s.projects[long], 'C:/x');
+  assert.deepEqual(s.routines.morning.folders, ['home lab', 'C:/other']);
 });

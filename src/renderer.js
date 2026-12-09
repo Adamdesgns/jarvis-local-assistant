@@ -2486,7 +2486,7 @@ function bindEvents() {
       if (result.tasks) renderTasks(result.tasks);
       if (result.memories) renderMemories(result.memories);
       state.settings = await window.jarvis.bootstrap().then((b) => b.settings).catch(() => state.settings);
-      updateFolderLabels(); renderSearchRoots();
+      updateFolderLabels(); renderSearchRoots(); renderProjectSwitcher();
     }
   });
   // The conversation record. Copying goes through the browser clipboard rather

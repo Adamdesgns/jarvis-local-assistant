@@ -19,6 +19,16 @@ function mergeSettings(defaults, saved) {
   result.moduleLayout = { ...clone(defaults.moduleLayout), ...((saved || {}).moduleLayout || {}) };
   result.routines = { ...clone(defaults.routines || {}), ...((saved || {}).routines || {}) };
   result.autonomyRules = { ...clone(defaults.autonomyRules || {}), ...((saved || {}).autonomyRules || {}) };
+  // Routines name workspaces by name; follow the tidy-up above ("Home Lab"
+  // in a routine still means the "home lab" workspace).
+  for (const [routineName, routine] of Object.entries(result.routines)) {
+    if (!Array.isArray(routine?.folders)) continue;
+    const folders = routine.folders.map((folder) => {
+      const lower = typeof folder === 'string' ? folder.trim().replace(/\s+/g, ' ').toLowerCase() : folder;
+      return typeof lower === 'string' && Object.prototype.hasOwnProperty.call(result.projects, lower) ? lower : folder;
+    });
+    if (folders.some((folder, i) => folder !== routine.folders[i])) result.routines[routineName] = { ...routine, folders };
+  }
   result.license = { ...clone(defaults.license || {}), ...((saved || {}).license || {}) };
   result.defense = { ...clone(defaults.defense || {}), ...((saved || {}).defense || {}) };
   if (Number(saved?.settingsVersion || 0) < 5) {

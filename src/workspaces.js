@@ -41,7 +41,9 @@
     if (!projects || typeof projects !== 'object' || Array.isArray(projects)) return result;
     for (const [raw, folder] of Object.entries(projects)) {
       const name = cleanName(raw);
-      if (!name || name === 'general' || name.length > MAX_NAME) continue;
+      // No length check here: MAX_NAME limits new names only, and an existing
+      // long name (and its folder) must not vanish on load.
+      if (!name || name === 'general') continue;
       const value = typeof folder === 'string' ? folder : '';
       if (!Object.prototype.hasOwnProperty.call(result, name) || (!result[name] && value)) result[name] = value;
     }
