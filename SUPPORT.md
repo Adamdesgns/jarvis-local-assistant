@@ -40,7 +40,7 @@ See PRIVACY.md. Everything is under `%APPDATA%\jarvis-local-assistant`.
 
 ## Reporting a problem
 
-Email **[steamercook@yahoo.com](mailto:steamercook@yahoo.com?subject=JARVIS%20help)**, or open an issue on GitHub.
+Email **[hello@adamdesgns.com](mailto:hello@adamdesgns.com?subject=JARVIS%20help)**, or open an issue on GitHub.
 
 Note the JARVIS version (Settings footer), what you did, and what happened. If it
 is voice-related, include the diagnostic report. Keep a backup of your data via

@@ -2,7 +2,7 @@
 
 Setup takes about 15 minutes. You only do it once.
 
-Stuck at any step? Email **steamercook@yahoo.com** (see [Get help](#get-help) at the bottom).
+Stuck at any step? Email **hello@adamdesgns.com** (see [Get help](#get-help) at the bottom).
 
 ---
 
@@ -106,7 +106,7 @@ More fixes: [SUPPORT.md](SUPPORT.md)
 
 ## Get help
 
-Email **[steamercook@yahoo.com](mailto:steamercook@yahoo.com?subject=JARVIS%20help)**.
+Email **[hello@adamdesgns.com](mailto:hello@adamdesgns.com?subject=JARVIS%20help)**.
 
 To get it fixed fast, include:
 
