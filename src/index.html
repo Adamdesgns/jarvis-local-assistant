@@ -60,7 +60,7 @@
         </article>
 
         <article class="module hidden-module" data-module="file-explorer">
-          <header class="module-header drag-handle"><div><span>Live search</span><h2>File explorer</h2></div><div class="module-actions"><button data-maximize title="Maximize">⛶</button><button id="file-collapse">−</button><button data-hide>×</button></div></header>
+          <header class="module-header drag-handle"><div><span>Live search</span><h2>File explorer</h2></div><div class="module-actions"><button data-maximize title="Maximize">⛶</button><button data-collapse title="Minimize">−</button><button data-hide>×</button></div></header>
           <div class="module-content explorer-content">
             <div class="explorer-toolbar">
               <button id="file-up" title="Up one folder">↑</button>
@@ -95,7 +95,7 @@
           <div class="module-content performance-grid">
             <div class="meter" id="cpu-meter"><b id="cpu-value">0</b><span>% CPU</span></div>
             <div class="meter" id="ram-meter"><b id="ram-value">0</b><span>% MEMORY</span></div>
-            <dl><dt>GPU</dt><dd id="gpu-value">RTX 5060 · 8 GB</dd><dt>RAM</dt><dd id="ram-detail">32 GB</dd><dt>UPTIME</dt><dd id="uptime-value">—</dd></dl>
+            <dl><dt>GPU</dt><dd id="gpu-value">—</dd><dt>RAM</dt><dd id="ram-detail">—</dd><dt>UPTIME</dt><dd id="uptime-value">—</dd></dl>
           </div>
           <i class="resize-handle"></i>
         </article>
@@ -135,15 +135,7 @@
 
         <article class="module hidden-module" data-module="quick-commands">
           <header class="module-header drag-handle"><div><span>Shortcuts</span><h2>Quick commands</h2></div><div class="module-actions"><button data-maximize title="Maximize">⛶</button><button data-collapse>−</button><button data-hide>×</button></div></header>
-          <div class="module-content quick-grid">
-            <button data-command="Morning briefing"><span>START</span>BRIEFING</button>
-            <button data-command="Look at my screen"><span>VIEW</span>MY SCREEN</button>
-            <button data-command="Open Chrome"><span>OPEN</span>CHROME</button>
-            <button data-command="Open my Anvil workspace"><span>LOAD</span>ANVIL</button>
-            <button data-command="Show my tasks"><span>SHOW</span>TASKS</button>
-            <button data-command="Activate focus mode"><span>ENTER</span>FOCUS MODE</button>
-            <button data-command="Summarize my latest report"><span>READ</span>LATEST REPORT</button>
-            <button data-command="Organize my Downloads"><span>ORGANIZE</span>DOWNLOADS</button>
+          <div id="quick-grid" class="module-content quick-grid">
           </div>
           <i class="resize-handle"></i>
         </article>
@@ -308,7 +300,7 @@
             <div class="setup-status"><i id="local-voice-light"></i><div><b id="local-voice-title">CHECKING INSTALLATION</b><span id="local-voice-detail">No API key or credits required.</span></div></div>
             <button type="button" id="install-local-voice" class="primary-action">INSTALL / REPAIR LOCAL VOICE</button>
             <button type="button" id="open-voice-diagnostics" class="outline-action">VOICE DIAGNOSTICS</button>
-            <small id="voice-install-note">This installs the wake word and offline speech recognition directly on your laptop.</small>
+            <small id="voice-install-note">This installs the wake word and offline speech recognition directly on this PC.</small>
           </section>
           <section data-tab="brains">
             <h3>LOCAL BRAIN</h3>
@@ -391,16 +383,17 @@
           </section>
           <section class="wide-setting" data-tab="cameras">
             <h3>DEFENSE MODE</h3>
-            <p class="camera-hint">When something is wrong, the whole window becomes a situation board: every camera live, the active weather alert, and local headlines. Say “defense mode” or press the ⛨ button. Esc always exits. It watches and tells — it never calls anyone or takes any action.</p>
+            <p class="camera-hint">When something is wrong, the whole window becomes a situation board: every camera live, the active weather alert, and local headlines. Say “defense mode” or press the ⛨ button. Esc always exits. It watches and tells — it never calls anyone or takes any action. <b>The defense module is available in the US only.</b></p>
             <label>STATE<select id="setting-defense-state"><option value="">CHOOSE A STATE</option></select></label>
             <label>COUNTY (FOR WEATHER ALERTS)<select id="setting-defense-county"><option value="">CHOOSE A STATE FIRST</option></select></label>
+            <small id="defense-us-only">The defense module is available in the US only, so the list shows US states.</small>
             <label class="toggle-row"><span><b>ENTER ON SEVERE WEATHER</b><small>A Tornado, Hurricane, Severe Thunderstorm, Flash Flood, or Extreme Wind WARNING for your county proposes defense mode — always announced, 15 seconds to wave off</small></span><input id="setting-defense-weather" type="checkbox"><i></i></label>
             <label class="toggle-row"><span><b>ENTER ON CAMERA MOTION AT NIGHT WHILE ARMED</b><small>Motion on an armed system during night hours proposes defense mode — same announcement, same wave-off</small></span><input id="setting-defense-camera" type="checkbox"><i></i></label>
             <div class="defense-feeds">
               <b class="defense-feeds-title">LOCAL NEWS FEEDS (RSS)</b>
               <div id="defense-feed-list" class="defense-feed-list"></div>
               <div class="camera-add-actions">
-                <input id="defense-feed-url" placeholder="https://www.wlox.com/arc/outboundfeeds/rss/category/weather/?outputType=xml" autocomplete="off">
+                <input id="defense-feed-url" placeholder="https://your-local-station.com/rss" autocomplete="off">
                 <button type="button" id="defense-feed-add">ADD FEED</button>
               </div>
             </div>
@@ -521,6 +514,21 @@
             <div id="workspace-list" class="workspace-list"></div>
             <div id="workspace-form" class="inline-entry workspace-form"><input id="workspace-name" maxlength="40" placeholder="New workspace name…" aria-label="New workspace name"><button type="button" id="workspace-add">ADD</button></div>
             <small>Say "open the garage workspace" and JARVIS opens its folder.</small>
+          </section>
+          <section data-tab="system">
+            <h3>FOCUS MODE APPS</h3>
+            <div id="focus-list" class="workspace-list"></div>
+            <div class="inline-entry workspace-form"><select id="focus-known" aria-label="An app to add"></select><button type="button" id="focus-add">ADD</button></div>
+            <button type="button" id="focus-browse" class="outline-action">BROWSE FOR AN .EXE</button>
+            <button type="button" id="focus-defaults" class="outline-action">RESTORE DEFAULTS</button>
+            <small>Focus mode opens these. The default is an empty list, so nothing opens until you pick.</small>
+          </section>
+          <section class="wide-setting" data-tab="system">
+            <h3>QUICK COMMANDS</h3>
+            <div id="quick-list" class="workspace-list"></div>
+            <div class="inline-entry workspace-form quick-form"><input id="quick-label" maxlength="40" placeholder="Button name…" aria-label="Button name"><input id="quick-command" maxlength="200" placeholder="What it says to JARVIS, like: open Notepad" aria-label="What the button says"><button type="button" id="quick-add">ADD</button></div>
+            <button type="button" id="quick-defaults" class="outline-action">RESTORE DEFAULTS</button>
+            <small>The buttons in the Quick Commands window. Each one runs its words just as if you had said them.</small>
           </section>
           <section class="wide-setting" data-tab="system">
             <h3>FOLDERS JARVIS MAY SEARCH</h3>
@@ -659,6 +667,7 @@
     <script src="orb-voice.js"></script>
     <script src="speech-chunks.js"></script>
     <script src="workspaces.js"></script>
+    <script src="shortcuts.js"></script>
     <script src="glass.js"></script>
     <script src="terminal-log.js"></script>
     <script src="terminal-ui.js"></script>

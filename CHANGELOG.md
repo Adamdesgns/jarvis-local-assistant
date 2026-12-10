@@ -1,5 +1,33 @@
 # JARVIS Changelog
 
+## 0.20.6 — December 9, 2026
+
+### Fixed — JARVIS read a private file nobody picked
+- "Read Latest Report" showed a list of files, but read its own best guess out
+  loud even after the list was closed. Now the list waits: he reads the file
+  you click, and only that one. Closing the list (×, Escape, or clicking away)
+  reads nothing. The same goes for "read…" and "summarize…" anything.
+- The only other way to have a file read is to say its full name, like "read
+  budget.pdf". That includes the brain looking something up for you, your
+  phone, and scheduled tasks.
+
+### New — choose your own Quick Commands and Focus mode apps
+- **Settings > System** has both lists: add, edit, remove, reorder, or restore
+  the defaults. Focus mode apps can be ones JARVIS knows or any .exe you pick.
+
+### Fixed — leftovers from the developer's own PC
+- The LOAD ANVIL button is gone, Focus mode no longer comes set to open apps
+  you may not have, and the PC panel no longer guesses a graphics card.
+- An app that isn't installed is skipped with a plain sentence instead of a
+  Windows error box.
+
+### Fixed — smaller things
+- The file window's minimize and close buttons work, and Escape closes it.
+- Start Briefing no longer mentions a calendar.
+- Organize Downloads says which it is: nothing there to sort, everything
+  already in folders, or a folder JARVIS isn't allowed to use yet.
+- Defense mode setup now says plainly that it is available in the US only.
+
 ## 0.20.5 — December 9, 2026
 
 ### Fixed — workspace names kept coming back

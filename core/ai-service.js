@@ -1,4 +1,5 @@
 const { toolSpecs, executeToolCall } = require('./tool-registry');
+const { onlyPickedFiles } = require('./file-pick');
 const { runAgent } = require('./agent-loop');
 const { normalizeOllama, normalizeAnthropic, anthropicTools, OpenAIResponsesSession } = require('./brain-adapters');
 
@@ -72,9 +73,12 @@ class AIService {
   // not a subset, because unattendedSafe is not untrusted-safe: remember_note
   // is append-only and still the perfect prompt-poisoning vector. Unattended
   // runs (scheduled tasks, nobody watching) get the unattendedSafe allowlist.
-  #registryFor(context) {
+  //
+  // read_file only opens a file the user's own message names (file-pick.js):
+  // the brain may search, but it may not guess which file to read.
+  #registryFor(context, text = '') {
     if (context.untrustedContent === true) return [];
-    const registry = this.registry || [];
+    const registry = onlyPickedFiles(this.registry, text);
     if (context.unattended === true) return registry.filter((tool) => tool.unattendedSafe === true);
     return registry;
   }
@@ -255,7 +259,7 @@ class AIService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model, stream: true, messages,
-            ...(withTools && this.registry ? { tools: toolSpecs(this.#registryFor(context)) } : {}),
+            ...(withTools && this.registry ? { tools: toolSpecs(this.#registryFor(context, text)) } : {}),
             ...localTuning(settings)
           }),
           signal: controller.signal
@@ -301,7 +305,7 @@ class AIService {
       for (let round = 0; !grounded && round < 2 && Array.isArray(message.tool_calls) && message.tool_calls.length; round += 1) {
         messages.push({ role: 'assistant', content: message.content || '', tool_calls: message.tool_calls });
         for (const call of message.tool_calls.slice(0, 3)) {
-          const outcome = await executeToolCall(this.#registryFor(context), call);
+          const outcome = await executeToolCall(this.#registryFor(context, text), call);
           usedTools.push(call.function?.name);
           messages.push({ role: 'tool', content: JSON.stringify(outcome) });
         }
@@ -494,7 +498,7 @@ class AIService {
       const model = String(selected.name || selected.model);
       const adapter = { chat: (messages, specs, opts) => this.#ollamaChat(model, messages, specs, opts, controller, context) };
       const messages = this.#initialMessages(text, context);
-      const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context), messages, onStep: context.onStep });
+      const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
       if (!answer) throw new Error('The local model returned no text.');
       if (!context.systemOverride) this.#remember(context, text, answer);
       return { ok: true, source: 'ollama', text: answer, usedTools };
@@ -557,7 +561,7 @@ class AIService {
     const session = new OpenAIResponsesSession();
     const adapter = { chat: (messages, specs) => this.#openaiChat(settings, apiKey, session, messages, specs, context) };
     const messages = this.#initialMessages(text, context);
-    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context), messages, onStep: context.onStep });
+    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
     if (!answer) throw new Error('OpenAI returned no text.');
     if (!context.systemOverride) this.#remember(context, text, answer);
     return { ok: true, source: 'openai', text: answer, usedTools };
@@ -587,7 +591,7 @@ class AIService {
     if (!apiKey) throw new Error('Claude Cloud Brain needs an API key in Settings.');
     const adapter = { chat: (messages, specs) => this.#anthropicChat(settings, apiKey, messages, specs, context) };
     const messages = this.#initialMessages(text, context);
-    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context), messages, onStep: context.onStep });
+    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
     if (!answer) throw new Error('Claude returned no text.');
     if (!context.systemOverride) this.#remember(context, text, answer);
     return { ok: true, source: 'anthropic', text: answer, usedTools };

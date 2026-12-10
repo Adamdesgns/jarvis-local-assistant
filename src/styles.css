@@ -300,6 +300,13 @@ dialog::backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(10px) }
 .folder-setting button.folder-remove:hover { border-color: var(--danger) }
 .workspace-empty { margin: 0; padding: var(--s2) 0; color: var(--text-muted); font-size: var(--text-sm) }
 .workspace-form { margin-top: var(--s3) }
+.settings-grid .inline-entry input, .settings-grid .inline-entry select { margin: 0; height: 100%; border: 0; border-radius: 0; background: transparent }
+.settings-grid .inline-entry select option { background: var(--surface-input); color: var(--text-primary) }
+.settings-grid .quick-form { grid-template-columns: 1fr 2fr auto }
+.settings-grid .quick-form input + input { border-left: 1px solid var(--line) }
+.workspace-form + .outline-action, .workspace-form + .outline-action + .outline-action { margin-top: var(--s2) }
+.folder-setting button:disabled { opacity: .35 }
+.quick-grid .empty-state { grid-column: 1/-1 }
 .wide-setting { grid-column: 1/-1 }
 /* Was an inline style attribute, which the page's CSP blocks â€” bullets and
    default list padding leaked through. Lives in CSS now. */

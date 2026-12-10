@@ -56,6 +56,8 @@ const SAMPLES = {
   schedulesEnabled: true,
   defense: { countyZone: 'MSZ018', countyName: 'Testville', countyState: 'MS', autoWeather: true, autoCamera: true, rssFeeds: ['https://example.test/feed'] },
   projects: { 'drift-guard': 'C:\\drift' },
+  quickCommands: [{ label: 'DRIFT', command: 'Show my tasks' }],
+  focusApps: ['notepad', { label: 'Drift', path: 'C:\\drift\\drift.exe' }],
   searchRoots: ['C:\\drift-guard']
 };
 

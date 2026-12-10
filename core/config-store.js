@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DEFAULT_SETTINGS } = require('./defaults');
 const { cleanWorkspaces, dropLegacyWorkspaces } = require('../src/workspaces');
+const { cleanFocusApps, cleanQuickCommands } = require('../src/shortcuts');
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -15,6 +16,9 @@ function mergeSettings(defaults, saved) {
   result.projects = savedProjects && typeof savedProjects === 'object' && !Array.isArray(savedProjects)
     ? cleanWorkspaces(savedProjects)
     : clone(defaults.projects || {});
+  // Also the user's own lists, taken as saved.
+  result.quickCommands = cleanQuickCommands(result.quickCommands);
+  result.focusApps = cleanFocusApps(result.focusApps);
   result.applications = { ...clone(defaults.applications), ...((saved || {}).applications || {}) };
   result.moduleLayout = { ...clone(defaults.moduleLayout), ...((saved || {}).moduleLayout || {}) };
   result.routines = { ...clone(defaults.routines || {}), ...((saved || {}).routines || {}) };
@@ -124,7 +128,7 @@ class ConfigStore {
       'voiceEnabled', 'localVoiceEnabled', 'localVoiceModel', 'wakeWordEnabled',
       'wakeSensitivity', 'startWithWindows', 'minimizeToOrb', 'orbAlwaysOnTop',
       'motionMode', 'hiddenModules', 'moduleLayout', 'searchRoots', 'projects',
-      'focusApps', 'personality', 'pinnedFolders', 'recentFiles', 'watchedFolders', 'routines',
+      'focusApps', 'quickCommands', 'personality', 'pinnedFolders', 'recentFiles', 'watchedFolders', 'routines',
       'cameraAccounts', 'cameraAiDescriptions', 'cameraCloudVision', 'cameraVisionModel',
       'autonomyEnabled', 'schedulesEnabled', 'autonomyRules', 'autonomyNightStart', 'autonomyNightEnd',
       'skin', 'voiceName', 'orbBounds', 'fullScreen', 'cameraWindows', 'hiddenCameras', 'mobileEnabled', 'mobilePort', 'mobilePublicUrl',

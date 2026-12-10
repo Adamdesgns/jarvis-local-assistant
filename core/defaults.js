@@ -1,5 +1,6 @@
 const path = require('node:path');
 const os = require('node:os');
+const { defaultQuickCommands } = require('../src/shortcuts');
 
 function windowsHomeFolder(name) {
   return process.platform === 'win32'
@@ -168,10 +169,12 @@ const DEFAULT_SETTINGS = {
     notepad: { command: 'notepad.exe', aliases: [] },
     claude: { command: 'claude.exe', aliases: ['claude desktop'] }
   },
-  focusApps: ['chrome', 'vs code'],
-  routines: {
-    'start work': { apps: ['chrome'], folders: [] }
-  },
+  // Empty on purpose: which apps Focus mode opens is the user's pick, in
+  // Settings. (Until 0.20.6 the developer's own apps shipped here.)
+  focusApps: [],
+  // The Quick Commands buttons, editable in Settings.
+  quickCommands: defaultQuickCommands(),
+  routines: {},
   personality: 'Witty, composed, loyal, and lightly sarcastic. Reads like a sharp human assistant with dry humor, never like a chatbot or movie script. Casual greetings get casual answers before any offer to help.'
 };
 

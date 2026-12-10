@@ -132,7 +132,14 @@ contextBridge.exposeInMainWorld('jarvis', {
     roots: () => ipcRenderer.invoke('files:roots'),
     home: () => ipcRenderer.invoke('files:home'),
     list: (directory) => ipcRenderer.invoke('files:list', directory),
-    open: (target) => ipcRenderer.invoke('path:open', target)
+    open: (target) => ipcRenderer.invoke('path:open', target),
+    // Answers a "which one should I read?" list: read this file, or (no path)
+    // read nothing.
+    pick: (id, path) => ipcRenderer.invoke('document:pick', { id, path: path || '' })
+  },
+  apps: {
+    known: () => ipcRenderer.invoke('apps:known'),
+    choose: () => ipcRenderer.invoke('dialog:app')
   },
   license: {
     status: () => ipcRenderer.invoke('license:status'),

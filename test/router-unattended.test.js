@@ -231,22 +231,22 @@ function routerWithDocuments({ tools, documents, ai, memory } = {}) {
 // thread unattended into the context handed to ai.reply, since the model
 // could otherwise call open_application while nobody is watching — worse,
 // the document content itself is attacker-controllable (prompt injection).
-test('unattended: "summarize report" threads unattended:true into the ai.reply context', async () => {
+test('unattended: "summarize report.pdf" threads unattended:true into the ai.reply context', async () => {
   const tools = fakeTools({ searchFiles: async () => [{ name: 'report.pdf', path: 'C:\\Docs\\report.pdf', type: 'file' }] });
   const documents = { supports: () => true, readDocument: async () => ({ name: 'report.pdf', text: 'doc text', truncated: false }) };
   const ai = fakeAi();
   const router = routerWithDocuments({ tools, documents, ai });
-  await router.handle('summarize report', 'general', { unattended: true });
+  await router.handle('summarize report.pdf', 'general', { unattended: true });
   assert.equal(ai.calls.reply.length, 1);
   assert.equal(ai.calls.reply[0].context?.unattended, true);
 });
 
-test('attended: "summarize report" does not mark the ai.reply context unattended (proves no regression)', async () => {
+test('attended: "summarize report.pdf" does not mark the ai.reply context unattended (proves no regression)', async () => {
   const tools = fakeTools({ searchFiles: async () => [{ name: 'report.pdf', path: 'C:\\Docs\\report.pdf', type: 'file' }] });
   const documents = { supports: () => true, readDocument: async () => ({ name: 'report.pdf', text: 'doc text', truncated: false }) };
   const ai = fakeAi();
   const router = routerWithDocuments({ tools, documents, ai });
-  await router.handle('summarize report', 'general');
+  await router.handle('summarize report.pdf', 'general');
   assert.equal(ai.calls.reply.length, 1);
   assert.notEqual(ai.calls.reply[0].context?.unattended, true);
 });

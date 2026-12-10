@@ -51,7 +51,11 @@ const state = {
   searchTemporary: false,
   searchActive: false,
   saveTimer: null,
-  schedules: []
+  schedules: [],
+  // The "which one should I read?" list on screen, waiting for a click.
+  pick: null,
+  // The user closed the file window while a search was still running.
+  searchDismissed: false
 };
 
 function showToast(message, duration = 3200) {
@@ -749,6 +753,7 @@ function speakWithSystemVoice(message, retry = false) {
 // him off), which is the whole complaint this exists to fix.
 function interruptJarvis() {
   window.jarvis.cancelAI();
+  if (state.pick) closeFileExplorer({ silent: true });
   // Both voices have to be cut: killing only one leaves him still talking.
   stopCurrentSpeech();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -1177,7 +1182,7 @@ function renderTelemetry(data) {
   $('ram-value').textContent = data.memory;
   $('cpu-meter').style.setProperty('--value', data.cpu);
   $('ram-meter').style.setProperty('--value', data.memory);
-  $('gpu-value').textContent = data.gpu || 'RTX 5060 · 8 GB';
+  $('gpu-value').textContent = data.gpu || '—';
   $('ram-detail').textContent = `${data.memoryUsedGb} / ${data.memoryTotalGb} GB`;
   const hours = Math.floor((data.uptime || 0) / 3600);
   $('uptime-value').textContent = `${hours} HOURS`;
@@ -1190,7 +1195,7 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 ** index).toFixed(index > 1 ? 1 : 0)} ${units[index]}`;
 }
 
-function buildFileRow(file, matching = false) {
+function buildFileRow(file, matching = false, onPick = null) {
     const row = document.createElement('button'); row.className = `file-row ${matching ? 'match' : ''}`;
     const name = document.createElement('div'); name.className = 'file-name';
     const icon = document.createElement('i'); icon.textContent = file.type === 'folder' ? '▱' : '◇';
@@ -1202,6 +1207,7 @@ function buildFileRow(file, matching = false) {
     const size = document.createElement('span'); size.textContent = file.type === 'folder' ? 'FOLDER' : formatBytes(file.size);
     row.append(name, modified, size);
     row.addEventListener('click', async () => {
+      if (onPick) return onPick(file);
       if (file.type === 'folder' && !matching) await browseDirectory(file.path);
       else {
         const result = await window.jarvis.files.open(file.path);
@@ -1211,10 +1217,10 @@ function buildFileRow(file, matching = false) {
   return row;
 }
 
-function renderFileRows(files, matching = false) {
+function renderFileRows(files, matching = false, onPick = null) {
   const list = $('file-browser-list'); list.replaceChildren();
   if (!files.length) { list.innerHTML = '<div class="empty-state">NO FILES TO DISPLAY</div>'; return; }
-  for (const file of files) list.append(buildFileRow(file, matching));
+  for (const file of files) list.append(buildFileRow(file, matching, onPick));
 }
 
 function folderEntry(folder) {
@@ -1264,7 +1270,7 @@ function startSearchExperience(query = 'local files') {
   state.searchResults = [];
   state.searchTemporary = state.hiddenModules.includes('file-explorer');
   const explorer = moduleElement('file-explorer');
-  explorer.classList.remove('hidden-module');
+  explorer.classList.remove('hidden-module', 'collapsed');
   explorer.classList.add('spotlight');
   // Inline z from the stored layout beats the .spotlight class rule, so a
   // maximized module would otherwise hide the whole search performance.
@@ -1279,7 +1285,7 @@ function startSearchExperience(query = 'local files') {
   window.jarvis.restoreMain();
 }
 
-function finishSearchExperience(force = false) {
+function finishSearchExperience(force = false, instant = false) {
   const explorer = moduleElement('file-explorer');
   explorer.classList.remove('spotlight');
   document.body.classList.remove('searching');
@@ -1288,9 +1294,76 @@ function finishSearchExperience(force = false) {
   window.jarvisHologram?.setState('ready');
   setTimeout(() => document.body.classList.remove('reforming'), 900);
   if (state.searchTemporary || force) {
-    setTimeout(() => explorer.classList.add('hidden-module'), state.settings.motionMode === 'reduced' ? 50 : 650);
+    const hide = () => explorer.classList.add('hidden-module');
+    if (instant) hide();
+    else setTimeout(hide, state.settings.motionMode === 'reduced' ? 50 : 650);
   }
   setCoreState('ready', 'CORE REFORMED');
+}
+
+// Closes the file window for good, however it was opened: ×, Escape, REFORM
+// CORE, or clicking away from a list. Until 0.20.6 × and − did nothing when a
+// command had opened it: the search spotlight overrode the hidden flag.
+// Closing a "which one should I read?" list reads nothing.
+function closeFileExplorer({ instant = true, silent = false } = {}) {
+  const explorer = moduleElement('file-explorer');
+  const declined = state.pick;
+  state.pick = null;
+  state.searchDismissed = true;
+  explorer.classList.remove('collapsed');
+  if (!state.hiddenModules.includes('file-explorer')) {
+    state.hiddenModules.push('file-explorer');
+    scheduleLayoutSave();
+  }
+  finishSearchExperience(true, instant);
+  renderModuleVisibility();
+  window.JarvisCommandCenter?.hidePicks?.();
+  if (declined) declinePick(declined.id, silent);
+}
+
+function declinePick(id, silent = false) {
+  window.jarvis.files.pick(id, '').catch(() => {});
+  if (silent) return;
+  setResponse('Okay.');
+  speak('Okay.');
+}
+
+// "Which one should I read?": the list waits. Nothing has been read yet.
+function showPickList(result) {
+  state.pick = { id: result.pick.id };
+  if (!state.searchActive) startSearchExperience(result.query);
+  renderFileRows(result.files, true, readPickedFile);
+  $('scan-label').textContent = 'PICK A FILE TO READ';
+  $('scan-path').textContent = 'Nothing is read until you choose one.';
+  $('scan-counter').textContent = `${result.files.length} ${result.files.length === 1 ? 'FILE' : 'FILES'}`;
+  window.JarvisCommandCenter?.showPicks?.(result.files, readPickedFile, () => closeFileExplorer());
+}
+
+async function readPickedFile(file) {
+  const pick = state.pick;
+  if (!pick) return;
+  state.pick = null;
+  window.JarvisCommandCenter?.hidePicks?.();
+  finishSearchExperience();
+  // Left open (it was already open before the search): back to the folders,
+  // so no old list sits there looking clickable.
+  if (!state.searchTemporary) showFileRoots();
+  state.streamBuffer = '';
+  document.body.classList.add('busy');
+  setCoreState('processing', 'READING YOUR FILE');
+  setResponse(`› ${file.name}`);
+  try {
+    const result = await window.jarvis.files.pick(pick.id, file.path);
+    setResponse(result.response);
+    if (result.document) showDocumentOutput(result.document.name, result.response);
+    speak(result.response);
+    state.activity = await window.jarvis.recentActivity(20); renderActivity(state.activity);
+  } catch (error) {
+    const message = friendlyError(error); setResponse(message); showToast(message); setCoreState('error', 'COULD NOT READ THAT FILE');
+  } finally {
+    document.body.classList.remove('busy');
+    state.streamBuffer = '';
+  }
 }
 
 // The wake phrase is whatever he's named right now — never a hardcoded
@@ -1313,7 +1386,7 @@ function applyWakeCopy() {
   const cc = document.getElementById('cc-command-input');
   if (cc) cc.placeholder = `TYPE A COMMAND OR SAY “${wakePhrase()}”`;
   const installNote = $('voice-install-note');
-  if (installNote) installNote.textContent = `This installs the “Hey ${name}” wake word and offline speech recognition directly on your laptop.`;
+  if (installNote) installNote.textContent = `This installs the “Hey ${name}” wake word and offline speech recognition directly on this PC.`;
   const wakeLabel = $('setting-wake-label');
   if (wakeLabel) wakeLabel.textContent = wakePhrase();
   const testButton = $('diag-test-wake');
@@ -1616,6 +1689,9 @@ async function executeCommand(command) {
   // Screen vision is captured in the main process, never through the router.
   if (looksLikeScreenView(text)) { setResponse(`› ${text}`); return describeScreen(text); }
   state.streamBuffer = '';
+  // A new request leaves an unanswered list behind: nothing from it is read.
+  if (state.pick) closeFileExplorer({ silent: true });
+  state.searchDismissed = false;
   document.body.classList.add('busy');
   if (looksLikeFileSearch(text)) startSearchExperience(text);
   else setCoreState('processing', 'ROUTING LOCAL COMMAND');
@@ -1628,7 +1704,11 @@ async function executeCommand(command) {
     if (result.openSettings) openSettings();
     if (result.document) showDocumentOutput(result.document.name, result.response);
     if (result.approval) showApproval(result.approval);
-    if (result.files) {
+    if (result.pick) {
+      // Closed while the search was still running? Then the answer is no.
+      if (state.searchDismissed) { declinePick(result.pick.id); return; }
+      showPickList(result);
+    } else if (result.files) {
       state.searchResults = result.files;
       renderFileRows(result.files, true);
       if (result.openedFile) {
@@ -1652,7 +1732,7 @@ async function executeCommand(command) {
     // event — speaking the short ack here would cancel it mid-sentence.
     if (result.defense === 'enter') { /* the read has the floor */ }
     else if (!result.approval && !state.searchActive) speak(result.response);
-    else if (!result.approval && result.openedFile) speak(result.response);
+    else if (!result.approval && (result.openedFile || result.spoken)) speak(result.response);
     // A staged quip runs after he says his opening line — the alarm and the
     // red alert play over it, and the punchline lands when the noise stops.
     if (result.effect?.kind === 'self-destruct') runSelfDestruct(result.effect);
@@ -1905,6 +1985,7 @@ async function addSchedule() {
 function updateFolderLabels() {
   resetWorkspaceDraft();
   renderWorkspaces();
+  resetShortcutDrafts();
 }
 
 function selectProject(name) {
@@ -1988,6 +2069,149 @@ function renderWorkspaces(focusAfter) {
       (nextRow ? nextRow.querySelector('.folder-remove') : $('workspace-name'))?.focus();
     }
   }
+}
+
+// ---------- Quick Commands and Focus mode apps ----------
+// The user's own lists (src/shortcuts.js), edited like workspaces: Settings
+// changes a copy, SAVE SETTINGS keeps it, Cancel throws it away.
+function renderQuickCommands() {
+  const grid = $('quick-grid');
+  if (!grid) return;
+  const items = window.Shortcuts.cleanQuickCommands(state.settings.quickCommands);
+  if (!items.length) {
+    grid.innerHTML = '<div class="empty-state">NO QUICK COMMANDS.<br>ADD SOME IN SETTINGS.</div>';
+    return;
+  }
+  grid.replaceChildren(...items.map((item) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.command = item.command;
+    button.title = item.command;
+    const { small, large } = window.Shortcuts.splitLabel(item.label);
+    if (small) { const top = document.createElement('span'); top.textContent = small; button.append(top); }
+    button.append(large);
+    return button;
+  }));
+}
+
+function resetShortcutDrafts() {
+  state.quickDraft = window.Shortcuts.cleanQuickCommands(state.settings.quickCommands);
+  state.focusDraft = window.Shortcuts.cleanFocusApps(state.settings.focusApps);
+  stopQuickEdit();
+  renderQuickList();
+  renderFocusList();
+  loadKnownApps();
+}
+
+// One row: a name, a line under it, and its buttons.
+function shortcutRow(title, detail, buttons) {
+  const row = document.createElement('div'); row.className = 'folder-setting';
+  const copy = document.createElement('span');
+  const name = document.createElement('b'); name.textContent = title;
+  const under = document.createElement('small'); under.textContent = detail; under.title = detail;
+  copy.append(name, under);
+  const actions = document.createElement('span'); actions.className = 'folder-actions';
+  for (const { text, label, run, disabled, danger } of buttons) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = text; button.title = label; button.setAttribute('aria-label', label);
+    button.disabled = Boolean(disabled);
+    if (danger) button.className = 'folder-remove';
+    button.addEventListener('click', run);
+    actions.append(button);
+  }
+  row.append(copy, actions);
+  return row;
+}
+
+// Redraws a list and puts keyboard focus back near the button just pressed.
+function redrawList(id, rows, emptyText, focusAt) {
+  const list = $(id);
+  if (!rows.length) {
+    const empty = document.createElement('p'); empty.className = 'workspace-empty'; empty.textContent = emptyText;
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(...rows);
+  if (!focusAt) return;
+  const row = rows[Math.min(focusAt.row, rows.length - 1)];
+  const wanted = row.querySelectorAll('button')[focusAt.button];
+  (wanted && !wanted.disabled ? wanted : row.querySelector('button:not(:disabled)'))?.focus();
+}
+
+function renderQuickList(focusAt) {
+  const items = state.quickDraft;
+  const move = (index, step, button) => { state.quickDraft = window.Shortcuts.moveItem(items, index, step); stopQuickEdit(); renderQuickList({ row: index + step, button }); };
+  redrawList('quick-list', items.map((item, index) => shortcutRow(item.label.toUpperCase(), item.command, [
+    { text: '↑', label: `Move ${item.label} up`, disabled: index === 0, run: () => move(index, -1, 0) },
+    { text: '↓', label: `Move ${item.label} down`, disabled: index === items.length - 1, run: () => move(index, 1, 1) },
+    { text: 'EDIT', label: `Edit ${item.label}`, run: () => startQuickEdit(index) },
+    { text: '×', label: `Remove ${item.label}`, danger: true, run: () => { state.quickDraft = items.filter((_, at) => at !== index); stopQuickEdit(); renderQuickList({ row: index, button: 3 }); } }
+  ])), 'No quick commands yet. Name one below, then type what it says.', focusAt);
+}
+
+function startQuickEdit(index) {
+  state.quickEditing = index;
+  $('quick-label').value = state.quickDraft[index].label;
+  $('quick-command').value = state.quickDraft[index].command;
+  $('quick-add').textContent = 'UPDATE';
+  $('quick-label').focus();
+}
+
+function stopQuickEdit() {
+  state.quickEditing = null;
+  $('quick-label').value = '';
+  $('quick-command').value = '';
+  $('quick-add').textContent = 'ADD';
+}
+
+// False when what is typed cannot be kept (and the user has been told why).
+function addQuickCommand() {
+  const checked = window.Shortcuts.normalizeQuickCommand($('quick-label').value, $('quick-command').value);
+  if (!checked.ok) { showToast(checked.error); return false; }
+  const editing = Number.isInteger(state.quickEditing) ? state.quickEditing : null;
+  if (editing === null && state.quickDraft.length >= window.Shortcuts.MAX_COMMANDS) { showToast(`${window.Shortcuts.MAX_COMMANDS} quick commands is the most. Remove one first.`); return false; }
+  if (editing === null) state.quickDraft.push(checked.item);
+  else state.quickDraft[editing] = checked.item;
+  stopQuickEdit();
+  renderQuickList();
+  return true;
+}
+
+function renderFocusList(focusAt) {
+  const items = state.focusDraft;
+  const known = new Map((state.knownApps || []).map((item) => [item.name, item]));
+  const detail = (item) => {
+    if (typeof item !== 'string') return item.path;
+    return known.has(item) && !known.get(item).installed ? 'Not installed on this PC, so it is skipped' : 'On this PC';
+  };
+  const move = (index, step, button) => { state.focusDraft = window.Shortcuts.moveItem(items, index, step); renderFocusList({ row: index + step, button }); };
+  redrawList('focus-list', items.map((item, index) => {
+    const name = window.Shortcuts.focusLabel(item);
+    return shortcutRow(name.toUpperCase(), detail(item), [
+      { text: '↑', label: `Move ${name} up`, disabled: index === 0, run: () => move(index, -1, 0) },
+      { text: '↓', label: `Move ${name} down`, disabled: index === items.length - 1, run: () => move(index, 1, 1) },
+      { text: '×', label: `Remove ${name}`, danger: true, run: () => { state.focusDraft = items.filter((_, at) => at !== index); renderFocusList({ row: index, button: 2 }); } }
+    ]);
+  }), 'No apps yet. Pick one below.', focusAt);
+  // Only apps that are really here, and not already in the list.
+  const select = $('focus-known');
+  const free = (state.knownApps || []).filter((item) => item.installed && !items.includes(item.name));
+  select.replaceChildren(...(free.length
+    ? free.map((item) => new Option(item.name.toUpperCase(), item.name))
+    : [new Option(state.knownApps ? 'NO MORE KNOWN APPS' : 'LOOKING FOR APPS ON THIS PC…', '')]));
+  $('focus-add').disabled = !free.length;
+}
+
+async function loadKnownApps() {
+  try { state.knownApps = await window.jarvis.apps.known(); } catch { state.knownApps = []; }
+  renderFocusList();
+}
+
+function addFocusApp(item) {
+  if (!item) return;
+  if (state.focusDraft.length >= window.Shortcuts.MAX_FOCUS_APPS) return showToast(`${window.Shortcuts.MAX_FOCUS_APPS} apps is the most. Remove one first.`);
+  state.focusDraft = window.Shortcuts.cleanFocusApps([...state.focusDraft, item]);
+  renderFocusList();
 }
 
 // Settings tabs: every section in the dialog is tagged data-tab, and the strip
@@ -2095,6 +2319,8 @@ function openSettings(tab = 'general') {
 
 async function saveSettings(event) {
   event.preventDefault();
+  // A quick command typed in but not added yet still counts.
+  if ($('quick-label').value.trim() && $('quick-command').value.trim()) addQuickCommand();
   const patch = {
     profileName: $('setting-profile-name').value.trim() || 'User',
     // The rename option. main.js normalizes it (same rules as first-run
@@ -2149,11 +2375,14 @@ async function saveSettings(event) {
       rssFeeds: state.defenseFeeds || []
     },
     projects: state.workspaceDraft || state.settings.projects,
+    quickCommands: state.quickDraft || state.settings.quickCommands,
+    focusApps: state.focusDraft || state.settings.focusApps,
     searchRoots: state.settings.searchRoots
   };
   state.settings = await window.jarvis.saveSettings(patch);
   applyGlass(state.settings.windowGlass);
   renderProjectSwitcher();
+  renderQuickCommands();
   // A rename changes the wake phrase everywhere it appears.
   applyWakeCopy();
   renderVoiceStatus(state.voiceStatus);
@@ -2328,7 +2557,26 @@ function bindEvents() {
     // Enter here must add a workspace, not submit (and close) Settings.
     if (event.key === 'Enter') { event.preventDefault(); addWorkspace(); }
   });
-  document.querySelectorAll('[data-command]').forEach((button) => button.addEventListener('click', () => executeCommand(button.dataset.command)));
+  // Delegated: the buttons are rebuilt whenever the list changes.
+  $('quick-grid').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-command]');
+    if (button) executeCommand(button.dataset.command);
+  });
+  $('quick-add').addEventListener('click', addQuickCommand);
+  for (const id of ['quick-label', 'quick-command']) {
+    $(id).addEventListener('keydown', (event) => {
+      // Enter adds the button; it must not submit (and close) Settings.
+      if (event.key === 'Enter') { event.preventDefault(); addQuickCommand(); }
+    });
+  }
+  $('quick-defaults').addEventListener('click', () => { state.quickDraft = window.Shortcuts.defaultQuickCommands(); stopQuickEdit(); renderQuickList(); });
+  $('focus-add').addEventListener('click', () => addFocusApp($('focus-known').value));
+  $('focus-browse').addEventListener('click', async () => addFocusApp(await window.jarvis.apps.choose()));
+  $('focus-defaults').addEventListener('click', () => { state.focusDraft = []; renderFocusList(); });
+  // Clicking away from a "which one should I read?" list closes it.
+  document.addEventListener('pointerdown', (event) => {
+    if (state.pick && !event.target.closest('[data-module="file-explorer"], #cc-doc-overlay')) closeFileExplorer();
+  });
 
   $('modules-button').addEventListener('click', () => $('module-drawer').classList.toggle('open'));
   $('close-modules').addEventListener('click', () => $('module-drawer').classList.remove('open'));
@@ -2336,7 +2584,11 @@ function bindEvents() {
     state.editing = !state.editing; document.body.classList.toggle('layout-editing', state.editing); $('layout-button').classList.toggle('active', state.editing); showToast(state.editing ? 'Drag modules and resize from the bottom-right corner.' : 'Layout saved.');
   });
   document.querySelectorAll('[data-toggle-module]').forEach((button) => button.addEventListener('click', () => toggleModule(button.dataset.toggleModule)));
-  document.querySelectorAll('[data-hide]').forEach((button) => button.addEventListener('click', () => toggleModule(button.closest('.module').dataset.module, false)));
+  document.querySelectorAll('[data-hide]').forEach((button) => button.addEventListener('click', () => {
+    const name = button.closest('.module').dataset.module;
+    if (name === 'file-explorer') closeFileExplorer();
+    else toggleModule(name, false);
+  }));
   document.querySelectorAll('[data-collapse]').forEach((button) => button.addEventListener('click', () => {
     const module = button.closest('.module');
     module.classList.toggle('collapsed');
@@ -2378,7 +2630,7 @@ function bindEvents() {
     const parentAllowed = roots.some((root) => parent.toLowerCase() === root || parent.toLowerCase().startsWith(`${root}${separator}`));
     if (parent && parentAllowed) browseDirectory(parent); else showFileRoots();
   });
-  $('file-close-search').addEventListener('click', () => finishSearchExperience(true));
+  $('file-close-search').addEventListener('click', () => closeFileExplorer({ instant: false }));
   $('file-pin').addEventListener('click', async () => {
     if (!state.currentDirectory) return showToast('Open a folder first, then pin it.');
     const pinned = [...(state.settings.pinnedFolders || [])];
@@ -2486,7 +2738,7 @@ function bindEvents() {
       if (result.tasks) renderTasks(result.tasks);
       if (result.memories) renderMemories(result.memories);
       state.settings = await window.jarvis.bootstrap().then((b) => b.settings).catch(() => state.settings);
-      updateFolderLabels(); renderSearchRoots(); renderProjectSwitcher();
+      updateFolderLabels(); renderSearchRoots(); renderProjectSwitcher(); renderQuickCommands();
     }
   });
   // The conversation record. Copying goes through the browser clipboard rather
@@ -2596,8 +2848,14 @@ function bindEvents() {
     // Escape is the way out of the fullscreen console, and it takes priority:
     // being stuck in a screen-filling panel is worse than a stray speech cut.
     if (terminal.isFull()) { terminal.setFull(false); return; }
+    // The file window closes on Escape: at once when a command opened it,
+    // and after stopping a running reply when it is just sitting open.
+    const explorer = moduleElement('file-explorer');
+    const explorerOpen = !explorer.classList.contains('hidden-module') && $('defense-board').hidden;
+    if (explorerOpen && (state.pick || explorer.classList.contains('spotlight'))) { closeFileExplorer(); return; }
     const speaking = 'speechSynthesis' in window && speechSynthesis.speaking;
-    if (speaking || document.body.classList.contains('busy')) interruptJarvis();
+    if (speaking || currentSpeech || document.body.classList.contains('busy')) interruptJarvis();
+    else if (explorerOpen) closeFileExplorer();
   });
   window.jarvis.onAIStream(({ piece }) => {
     state.streamBuffer = (state.streamBuffer || '') + piece;
@@ -2643,10 +2901,11 @@ function bindEvents() {
     if (action.speak) speak(action.speak);
     if (action.card) showAutonomyCard(action.card);
   });
-  window.jarvis.onFileStart((payload) => { if (!state.searchActive) startSearchExperience(payload.query); $('scan-label').textContent = 'SCANNING APPROVED LOCATIONS'; });
-  window.jarvis.onFileProgress((payload) => { $('scan-path').textContent = payload.directory; $('scan-counter').textContent = `${payload.scannedFolders} FOLDERS · ${payload.scannedItems} ITEMS`; });
-  window.jarvis.onFileMatch((payload) => { $('scan-label').textContent = 'POSSIBLE MATCH DETECTED'; if (payload.file) { state.searchResults = [payload.file, ...state.searchResults.filter((item) => item.path !== payload.file.path)].slice(0, 30); renderFileRows(state.searchResults, true); } });
-  window.jarvis.onFileComplete((payload) => { $('scan-counter').textContent = `${payload.scannedFolders} FOLDERS · ${payload.files.length} MATCHES`; renderFileRows(payload.files, true); });
+  // While a pick list is up it stays as it is, whatever else is searching.
+  window.jarvis.onFileStart((payload) => { if (state.pick) return; if (!state.searchActive) startSearchExperience(payload.query); $('scan-label').textContent = 'SCANNING APPROVED LOCATIONS'; });
+  window.jarvis.onFileProgress((payload) => { if (state.pick) return; $('scan-path').textContent = payload.directory; $('scan-counter').textContent = `${payload.scannedFolders} FOLDERS · ${payload.scannedItems} ITEMS`; });
+  window.jarvis.onFileMatch((payload) => { if (state.pick) return; $('scan-label').textContent = 'POSSIBLE MATCH DETECTED'; if (payload.file) { state.searchResults = [payload.file, ...state.searchResults.filter((item) => item.path !== payload.file.path)].slice(0, 30); renderFileRows(state.searchResults, true); } });
+  window.jarvis.onFileComplete((payload) => { if (state.pick) return; $('scan-counter').textContent = `${payload.scannedFolders} FOLDERS · ${payload.files.length} MATCHES`; renderFileRows(payload.files, true); });
 }
 
 // ── first-run naming ────────────────────────────────────────────────────
@@ -2780,6 +3039,7 @@ async function initialize() {
     applyGlass(state.settings.windowGlass);
     applySkin(state.settings.skin || 'classic');
     renderProjectSwitcher();
+    renderQuickCommands();
     // Must come before renderModuleVisibility — that's what starts the rain.
     terminal.init();
     state.tasks = bootstrap.tasks;

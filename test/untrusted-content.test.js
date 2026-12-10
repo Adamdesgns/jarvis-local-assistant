@@ -101,7 +101,7 @@ test('router: "summarize <file>" marks the brain call untrustedContent', async (
     tasks: { summary: () => ({ open: 0, overdue: 0, tasks: [] }), list: () => [] },
     log: { write: () => {} }
   });
-  const result = await router.handle('summarize the report');
+  const result = await router.handle('summarize report.pdf');
   assert.equal(contexts.length, 1, 'the summarize branch must reach the brain exactly once');
   assert.equal(contexts[0].untrustedContent, true, 'document text must be flagged untrusted');
   assert.match(result.response, /Summary/);
