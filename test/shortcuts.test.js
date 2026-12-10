@@ -80,7 +80,7 @@ test('focus mode skips a missing app with a plain reason', async () => {
   const { tools, launched } = focusTools(['chrome', 'vs code'], ['chrome.exe']);
   const result = await tools.openFocusMode();
   assert.equal(result.ok, true);
-  assert.equal(result.message, "Focus mode is on. I opened chrome. I skipped vs code because it isn't installed on this PC.");
+  assert.equal(result.message, "Focus mode is on. I opened chrome. I skipped vs code because I couldn't find it on this PC.");
   assert.doesNotMatch(result.message, /code\.cmd/);
   assert.deepEqual(launched, ['chrome.exe']);
 });
@@ -98,7 +98,7 @@ test('focus mode opens a picked program, and skips one since deleted', async (t)
 test('opening a missing app says so instead of launching it', async () => {
   const { tools, launched } = focusTools([], []);
   const result = await tools.openApplication('vs code');
-  assert.equal(result.message, "vs code isn't installed on this PC.");
+  assert.equal(result.message, "I couldn't find vs code on this PC.");
   assert.deepEqual(launched, []);
 });
 

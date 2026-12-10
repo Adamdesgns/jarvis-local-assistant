@@ -9,7 +9,7 @@ const { DocumentService } = require('../core/document-service');
 const { AIService } = require('../core/ai-service');
 const { namesFile, onlyPickedFiles } = require('../core/file-pick');
 
-// JARVIS reads only what the user picked. A tester asked for his "latest
+// JARVIS reads only what the user picked. A tester asked for a "latest
 // report", closed the list, and heard a private document read aloud: the list
 // was only a picture of the search, and the top guess was read no matter what.
 
@@ -185,4 +185,15 @@ test('upgrading drops the shipped focus apps and routine, and keeps the user\'s 
   assert.ok(own.routines['start work']);
   const later = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 12, focusApps: ['chrome', 'vs code'] });
   assert.deepEqual(later.focusApps, ['chrome', 'vs code']);
+});
+
+test('stop while a picked file is being read drops it', async (t) => {
+  const d = desk(t, FILES);
+  const asked = await d.router.handle('Summarize my latest report');
+  const reading = d.router.readPickedFile(asked.pick.id, asked.files[0].path);
+  d.router.declinePick('');
+  const result = await reading;
+  assert.equal(result.response, 'Okay.');
+  assert.equal(result.document, undefined);
+  assert.deepEqual(d.brain.asked, []);
 });

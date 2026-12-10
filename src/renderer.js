@@ -1332,7 +1332,7 @@ function closeFileExplorer({ instant = true, silent = false } = {}) {
   renderModuleVisibility();
   window.JarvisCommandCenter?.hidePicks?.();
   if (declined) declinePick(declined.id, silent);
-  else if (searching) { declinePick('', true); window.jarvis.cancelAI(); }
+  else if (searching) declinePick('', true);
 }
 
 function declinePick(id, silent = false) {
@@ -2202,7 +2202,7 @@ function renderFocusList(focusAt) {
   const known = new Map((state.knownApps || []).map((item) => [item.name, item]));
   const detail = (item) => {
     if (typeof item !== 'string') return item.path;
-    return known.has(item) && !known.get(item).installed ? 'Not installed on this PC, so it is skipped' : 'On this PC';
+    return known.has(item) && !known.get(item).installed ? 'Not found on this PC, so it is skipped' : 'On this PC';
   };
   const move = (index, step, button) => { state.focusDraft = window.Shortcuts.moveItem(items, index, step); renderFocusList({ row: index + step, button }); };
   redrawList('focus-list', items.map((item, index) => {

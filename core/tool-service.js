@@ -101,7 +101,7 @@ class ToolService {
     }
     // Windows answers a missing app with its own raw error box, so look first.
     if (!(await this.isInstalled(application.command))) {
-      return { ok: false, missing: true, message: `${application.canonical} isn't installed on this PC.` };
+      return { ok: false, missing: true, message: `I couldn't find ${application.canonical} on this PC.` };
     }
     try {
       const commandArgs = ['/d', '/s', '/c', 'start', '""', application.command, ...(application.args || [])];
@@ -313,7 +313,7 @@ class ToolService {
 
   // A program the user picked in Settings with the file dialog.
   async #openProgram({ label, path: file }) {
-    if (!fs.existsSync(file)) return { ok: false, missing: true, message: `${label} isn't installed on this PC.` };
+    if (!fs.existsSync(file)) return { ok: false, missing: true, message: `I couldn't find ${label} on this PC.` };
     try {
       const problem = await withTimeout(this.shell.openPath(file), EXTERNAL_OPEN_TIMEOUT_MS, 'shell.openPath');
       return problem
@@ -335,7 +335,7 @@ class ToolService {
       (action.ok ? opened : action.missing ? missing : failed).push(focusLabel(item));
     }
     const lines = [opened.length ? `Focus mode is on. I opened ${opened.join(', ')}.` : "Focus mode couldn't open any of your apps."];
-    if (missing.length) lines.push(`I skipped ${missing.join(', ')} because ${missing.length === 1 ? "it isn't" : "they aren't"} installed on this PC.`);
+    if (missing.length) lines.push(`I skipped ${missing.join(', ')} because I couldn't find ${missing.length === 1 ? 'it' : 'them'} on this PC.`);
     if (failed.length) lines.push(`I couldn't open ${failed.join(', ')}.`);
     return { ok: opened.length > 0, message: lines.join(' ') };
   }

@@ -1,5 +1,5 @@
-// JARVIS never reads a file the user did not pick. A tester asked for his
-// "latest report", closed the list of guesses, and heard his medical history
+// JARVIS never reads a file the user did not pick. A tester asked for a
+// "latest report", closed the list of guesses, and heard a private file
 // read aloud (0.20.5). A pick is one of two things: a click in the list, or
 // saying the file's full name, ending included ("read budget.pdf").
 

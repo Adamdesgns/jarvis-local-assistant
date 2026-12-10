@@ -20,7 +20,7 @@
 - The LOAD ANVIL button is gone, Focus mode no longer comes set to open apps
   you may not have, and the PC panel no longer guesses a graphics card.
   Upgrading clears the old Focus mode apps if you never changed them.
-- An app that isn't installed is skipped with a plain sentence instead of a
+- An app that can't be found is skipped with a plain sentence instead of a
   Windows error box.
 
 ### Fixed — smaller things

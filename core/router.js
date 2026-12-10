@@ -538,7 +538,7 @@ class CommandRouter {
         const failed = [];
         for (const appName of routine.apps || []) {
           const action = await this.tools.openApplication(appName);
-          (action.ok ? opened : failed).push(action.missing ? `${appName} (not installed)` : appName);
+          (action.ok ? opened : failed).push(action.missing ? `${appName} (not found on this PC)` : appName);
         }
         for (const folder of routine.folders || []) {
           const target = (settings.projects || {})[folder] || folder;
@@ -704,7 +704,9 @@ class CommandRouter {
       : null;
     this.offer = null;
     if (!item) return this.#result('That list has expired. Ask me again and pick a file.', 'documents', { success: false });
-    const result = await this.#readFile(item, stream);
+    // Stop or Escape while it is being read drops the file.
+    const before = this.dismissals;
+    const result = await this.#readFile(item, { ...stream, stopped: () => this.dismissals !== before });
     this.#log(`Read ${item.name}`, result);
     return result;
   }
