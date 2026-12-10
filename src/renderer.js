@@ -754,6 +754,8 @@ function speakWithSystemVoice(message, retry = false) {
 function interruptJarvis() {
   window.jarvis.cancelAI();
   if (state.pick) closeFileExplorer({ silent: true });
+  // A file being fetched to read is dropped too.
+  else window.jarvis.files.pick('', '').catch(() => {});
   // Both voices have to be cut: killing only one leaves him still talking.
   stopCurrentSpeech();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -1294,31 +1296,43 @@ function finishSearchExperience(force = false, instant = false) {
   window.jarvisHologram?.setState('ready');
   setTimeout(() => document.body.classList.remove('reforming'), 900);
   if (state.searchTemporary || force) {
-    const hide = () => explorer.classList.add('hidden-module');
+    // Unless a new search has opened it again by then.
+    const hide = () => { if (!state.searchActive) explorer.classList.add('hidden-module'); };
     if (instant) hide();
     else setTimeout(hide, state.settings.motionMode === 'reduced' ? 50 : 650);
   }
   setCoreState('ready', 'CORE REFORMED');
 }
 
+// The same, later: not if a pick list has come up in the meantime.
+function finishSearchUnlessPicking() {
+  if (!state.pick) finishSearchExperience();
+}
+
 // Closes the file window for good, however it was opened: ×, Escape, REFORM
 // CORE, or clicking away from a list. Until 0.20.6 × and − did nothing when a
 // command had opened it: the search spotlight overrode the hidden flag.
-// Closing a "which one should I read?" list reads nothing.
+// Closing a "which one should I read?" list reads nothing, and neither does
+// closing while the search is still running.
 function closeFileExplorer({ instant = true, silent = false } = {}) {
   const explorer = moduleElement('file-explorer');
   const declined = state.pick;
+  const searching = state.searchActive && document.body.classList.contains('busy');
   state.pick = null;
   state.searchDismissed = true;
   explorer.classList.remove('collapsed');
-  if (!state.hiddenModules.includes('file-explorer')) {
+  // A list that goes away by itself (a new command) leaves a window the user
+  // keeps open alone.
+  if (!silent && !state.hiddenModules.includes('file-explorer')) {
     state.hiddenModules.push('file-explorer');
     scheduleLayoutSave();
   }
-  finishSearchExperience(true, instant);
+  finishSearchExperience(!silent, instant);
+  if (silent && !state.searchTemporary) showFileRoots();
   renderModuleVisibility();
   window.JarvisCommandCenter?.hidePicks?.();
   if (declined) declinePick(declined.id, silent);
+  else if (searching) { declinePick('', true); window.jarvis.cancelAI(); }
 }
 
 function declinePick(id, silent = false) {
@@ -1708,20 +1722,26 @@ async function executeCommand(command) {
       // Closed while the search was still running? Then the answer is no.
       if (state.searchDismissed) { declinePick(result.pick.id); return; }
       showPickList(result);
-    } else if (result.files) {
+    } else if (result.read) {
+      // A file was read by its full name: put the search away.
+      if (state.searchActive) {
+        finishSearchExperience();
+        if (!state.searchTemporary) showFileRoots();
+      }
+    } else if (result.files && !state.pick) {
       state.searchResults = result.files;
       renderFileRows(result.files, true);
       if (result.openedFile) {
         $('scan-label').textContent = 'MATCH FOUND · OPENING FILE';
         $('scan-path').textContent = result.openedFile.path;
-        setTimeout(() => finishSearchExperience(), state.settings.motionMode === 'cinematic' ? 1700 : 500);
+        setTimeout(finishSearchUnlessPicking, state.settings.motionMode === 'cinematic' ? 1700 : 500);
       } else if (result.needsChoice) {
         $('scan-label').textContent = 'MULTIPLE MATCHES · SELECT ONE';
         $('scan-path').textContent = result.query;
       } else if (!result.files.length) {
         $('scan-label').textContent = 'NO MATCH FOUND';
         $('scan-path').textContent = result.query;
-        setTimeout(() => finishSearchExperience(), 1800);
+        setTimeout(finishSearchUnlessPicking, 1800);
       }
     }
     state.activity = await window.jarvis.recentActivity(20); renderActivity(state.activity);
@@ -1738,7 +1758,7 @@ async function executeCommand(command) {
     if (result.effect?.kind === 'self-destruct') runSelfDestruct(result.effect);
   } catch (error) {
     const message = friendlyError(error); setResponse(message); showToast(message); setCoreState('error', 'LOCAL COMMAND FAILED');
-    if (state.searchActive) setTimeout(() => finishSearchExperience(), 1200);
+    if (state.searchActive) setTimeout(finishSearchUnlessPicking, 1200);
   } finally {
     document.body.classList.remove('busy');
     state.streamBuffer = '';

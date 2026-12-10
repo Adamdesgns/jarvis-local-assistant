@@ -1190,7 +1190,7 @@ function setupIpc() {
       // A backup file may name apps JARVIS knows, but never bring in a program
       // path of its own.
       if (Array.isArray(s.focusApps)) patch.focusApps = trustedFocusApps(s.focusApps, config.getSettings().focusApps, pickedApps);
-      if (Array.isArray(s.quickCommands)) patch.quickCommands = s.quickCommands;
+      // Quick Commands stay out: a button's name could hide what it runs.
       config.updateSettings(patch);
     }
     folderWatch.start();

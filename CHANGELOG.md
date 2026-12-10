@@ -7,9 +7,10 @@
   loud even after the list was closed. Now the list waits: he reads the file
   you click, and only that one. Closing the list (×, Escape, or clicking away)
   reads nothing. The same goes for "read…" and "summarize…" anything.
-- The only other way to have a file read is to say its full name, like "read
-  budget.pdf". That includes the brain looking something up for you, your
-  phone, and scheduled tasks.
+- The other way to have a file read is to say its full name, like "read
+  budget.pdf". That goes for the brain looking something up for you and your
+  phone too. ("Ask my documents…" still searches your documents when you ask
+  it to.)
 
 ### New — choose your own Quick Commands and Focus mode apps
 - **Settings > System** has both lists: add, edit, remove, reorder, or restore
@@ -18,6 +19,7 @@
 ### Fixed — leftovers from the developer's own PC
 - The LOAD ANVIL button is gone, Focus mode no longer comes set to open apps
   you may not have, and the PC panel no longer guesses a graphics card.
+  Upgrading clears the old Focus mode apps if you never changed them.
 - An app that isn't installed is skipped with a plain sentence instead of a
   Windows error box.
 

@@ -9,7 +9,7 @@ function windowsHomeFolder(name) {
 }
 
 const DEFAULT_SETTINGS = {
-  settingsVersion: 11,
+  settingsVersion: 12,
   profileName: 'User',
   assistantName: 'JARVIS',
   // When the assistant was named on first run ('' = never asked). The stamp,

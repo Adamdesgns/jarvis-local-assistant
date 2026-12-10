@@ -19,6 +19,20 @@ function namesFile(text, fileName) {
   return false;
 }
 
+// True when `query` (what came after "read" or "summarize") IS the file's full
+// name and nothing more: "read medical report.txt" does not ask for report.txt.
+function asksForFile(query, fileName) {
+  const flat = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const name = flat(fileName);
+  if (!/[^.]\.[a-z0-9]+$/.test(name)) return false;
+  const said = flat(query)
+    .replace(/(?:[.!?,]+|\s+(?:please|for me))+$/, '')
+    .replace(/^(?:(?:my|the|a|file|document|called|named)\s+)+/, '')
+    .replace(/^["'“‘]+|["'”’]+$/g, '')
+    .split(/[\\/]/).pop();
+  return said === name;
+}
+
 const NOT_PICKED = 'The user has not picked this file, so it was not read. Do not describe its contents. Tell the user which file names you found and ask them to say "read" and the full name of the one they want.';
 
 // The brain's tools for one request: read_file only opens a file the user's
@@ -34,4 +48,4 @@ function onlyPickedFiles(registry, userText) {
   }));
 }
 
-module.exports = { namesFile, onlyPickedFiles };
+module.exports = { namesFile, asksForFile, onlyPickedFiles };

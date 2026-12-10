@@ -69,6 +69,15 @@ function mergeSettings(defaults, saved) {
   if (Number(saved?.settingsVersion || 0) < 11) {
     Object.assign(result, dropLegacyWorkspaces(result.projects, result.routines));
   }
+  // v12 stops shipping the developer's Focus mode apps and "start work"
+  // routine. Dropped only where they are still exactly as shipped (there was
+  // no way to edit them, short of the settings file).
+  if (Number(saved?.settingsVersion || 0) < 12) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (same(result.focusApps, ['chrome', 'vs code'])) result.focusApps = [];
+    const work = result.routines['start work'];
+    if (work && same(work.apps, ['chrome']) && same(work.folders, [])) delete result.routines['start work'];
+  }
   //
   // Stamped from the defaults rather than a literal — this line was pinned to
   // `8` and would have silently kept stamping 8 forever after any bump.

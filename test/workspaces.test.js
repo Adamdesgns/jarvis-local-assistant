@@ -28,13 +28,13 @@ test('upgrading drops the old built-in names only when no folder was assigned', 
   const old = {
     settingsVersion: 10,
     projects: { anvil: '', 'the bench': 'D:\\Bench', adamscraft: '', garage: 'C:\\Garage' },
-    routines: { 'start work': { apps: ['chrome'], folders: ['anvil'] } }
+    routines: { 'start work': { apps: ['notepad'], folders: ['anvil'] } }
   };
   const merged = mergeSettings(DEFAULT_SETTINGS, old);
   assert.deepEqual(merged.projects, { 'the bench': 'D:\\Bench', garage: 'C:\\Garage' });
   // The routine no longer points at a workspace that is gone.
   assert.deepEqual(merged.routines['start work'].folders, []);
-  assert.deepEqual(merged.routines['start work'].apps, ['chrome']);
+  assert.deepEqual(merged.routines['start work'].apps, ['notepad']);
 });
 
 test('upgrading keeps a built-in name the user gave a folder, and its routine', () => {

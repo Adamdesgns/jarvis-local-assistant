@@ -146,3 +146,43 @@ test('the real brain loop runs with the guard on', async (t) => {
   await service.reply('what did my last report say?', {});
   assert.deepEqual(opened, [], 'the guess was refused before the file was touched');
 });
+
+test('closing the window while the search is still running reads nothing, even a named file', async (t) => {
+  for (const ask of ['read budget.txt', 'Summarize my latest report']) {
+    const d = desk(t, FILES);
+    const asking = d.router.handle(ask);
+    d.router.declinePick('');
+    const result = await asking;
+    assert.equal(result.response, 'Okay.');
+    assert.equal(result.pick, undefined);
+    assert.deepEqual(d.read, []);
+    assert.deepEqual(d.brain.asked, []);
+  }
+});
+
+test('closing while the brain is summarizing drops the summary', async (t) => {
+  const d = desk(t, FILES, { ai: { reply: async () => { d.router.declinePick(''); return { ok: true, text: 'private words', source: 'test' }; } } });
+  const result = await d.router.handle('read budget.txt');
+  assert.equal(result.response, 'Okay.');
+  assert.equal(result.document, undefined);
+});
+
+test('a longer name does not pick a file whose name is the end of it', async (t) => {
+  const d = desk(t, ['report.txt']);
+  const result = await d.router.handle('read medical report.txt');
+  assert.ok(!d.read.length);
+  assert.ok(result.pick || result.files.length === 0);
+});
+
+test('upgrading drops the shipped focus apps and routine, and keeps the user\'s own', () => {
+  const { mergeSettings } = require('../core/config-store');
+  const { DEFAULT_SETTINGS } = require('../core/defaults');
+  const old = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 11, focusApps: ['chrome', 'vs code'], routines: { 'start work': { apps: ['chrome'], folders: [] } } });
+  assert.deepEqual(old.focusApps, []);
+  assert.deepEqual(old.routines, {});
+  const own = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 11, focusApps: ['notepad'], routines: { 'start work': { apps: ['notepad'], folders: [] } } });
+  assert.deepEqual(own.focusApps, ['notepad']);
+  assert.ok(own.routines['start work']);
+  const later = mergeSettings(DEFAULT_SETTINGS, { settingsVersion: 12, focusApps: ['chrome', 'vs code'] });
+  assert.deepEqual(later.focusApps, ['chrome', 'vs code']);
+});

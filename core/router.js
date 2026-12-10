@@ -5,7 +5,7 @@ const { isDefenseRequest, isStandDown } = require('./defense-mode');
 const { matchQuip } = require('./quips');
 const { buildDrivePlan, describePlan } = require('./screen-planner');
 const { matchWorkspace } = require('../src/workspaces');
-const { namesFile } = require('./file-pick');
+const { asksForFile } = require('./file-pick');
 
 // An approved drive plan must be exactly what was shown on the card — frozen
 // all the way down before it is stored, so nothing between approval and
@@ -119,6 +119,9 @@ class CommandRouter {
     // The files last shown in a "which one should I read?" list. Only these
     // can be read by a click (readPickedFile).
     this.offer = null;
+    // How many times the user has closed the file window or said stop: a read
+    // that was already under way checks it, and drops the file.
+    this.dismissals = 0;
   }
 
   // "Who's at the front door?" — match a camera by name, grab a fresh frame,
@@ -226,6 +229,7 @@ class CommandRouter {
   }
 
   async handle(rawText, project = 'general', stream = {}) {
+    const before = this.dismissals;
     const text = cleanTarget(rawText);
     if (!text) return this.#result('I didn’t catch a command.', 'local-core');
     const security = classifyCommand(text);
@@ -425,8 +429,10 @@ class CommandRouter {
         : this.#result(`I couldn't find “${query}” inside your approved documents.`, 'documents', { files: [], query });
     } else if (this.documents && /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:the\s+)?(.+)/i.test(text)) {
       const query = text.match(/^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:the\s+)?(.+)/i)[1];
+      // `before`, from the top of handle(): closed at any point since the ask.
+      const stopped = () => !stream.remote && !stream.unattended && this.dismissals !== before;
       const matches = (await this.tools.searchFiles(query)).filter((item) => item.type === 'file' && this.documents.supports(item.path));
-      result = await this.#readOrOffer(text, query, matches, stream);
+      result = await this.#readOrOffer(query, matches, { ...stream, stopped });
     } else if (this.documents && /^create\s+(?:a\s+)?folder(?:\s+(?:called|named))?\s+(.+?)\s+in\s+(.+)$/i.test(text)) {
       const [, name, location] = text.match(/^create\s+(?:a\s+)?folder(?:\s+(?:called|named))?\s+(.+?)\s+in\s+(.+)$/i);
       if (stream.unattended) {
@@ -656,12 +662,13 @@ class CommandRouter {
   // "Read / summarize <something>". A search is only a guess, so it never
   // leads straight to reading: the user picks from the list, or has said the
   // file's full name ("read budget.pdf"). See core/file-pick.js for why.
-  async #readOrOffer(text, query, matches, stream = {}) {
+  async #readOrOffer(query, matches, stream = {}) {
+    if (stream.stopped?.()) return this.#result('Okay.', 'documents');
     if (!matches.length) {
       // files: [] lets the window put its search display away.
       return this.#result(`I couldn't find a readable document matching “${query}.”`, 'documents', { files: [], query, spoken: true });
     }
-    const named = matches.filter((item) => namesFile(text, item.name));
+    const named = matches.filter((item) => asksForFile(query, item.name));
     if (named.length === 1) return this.#readFile(named[0], stream);
     if (stream.unattended) {
       return this.#result("Reading a document needs you at the desk to pick it, sir — I've left it for you.", 'documents', { success: false });
@@ -678,13 +685,15 @@ class CommandRouter {
   async #readFile(item, stream = {}) {
     try {
       const document = await this.documents.readDocument(item.path, 14000);
+      if (stream.stopped?.()) return this.#result('Okay.', 'documents', { read: true });
       // untrustedContent: the document's text rides in this prompt, so the
       // brain gets zero tools and the exchange stays out of history — a
       // planted file must never reach remember_note (TRAP audit, 41a).
       const summary = await this.ai.reply(`Summarize this document clearly. Start with what it is, then list the important points and any actions or deadlines.\n\nDOCUMENT: ${document.name}\n\n${document.text}`, { unattended: stream.unattended === true, untrustedContent: true });
-      return this.#result(summary.text, summary.source, { document: item, success: summary.ok, detail: document.truncated ? 'The document was long, so JARVIS summarized the first section.' : '' });
+      if (stream.stopped?.()) return this.#result('Okay.', 'documents', { read: true });
+      return this.#result(summary.text, summary.source, { read: true, document: item, success: summary.ok, detail: document.truncated ? 'The document was long, so JARVIS summarized the first section.' : '' });
     } catch (error) {
-      return this.#result(`I found the document but couldn't read it. ${error.message}`, 'documents', { success: false });
+      return this.#result(`I found the document but couldn't read it. ${error.message}`, 'documents', { success: false, read: true });
     }
   }
 
@@ -700,8 +709,9 @@ class CommandRouter {
     return result;
   }
 
-  // The list was closed: nothing is read.
+  // The list was closed (or the window, while still searching): nothing is read.
   declinePick(offerId) {
+    this.dismissals += 1;
     if (this.offer && this.offer.id === offerId) this.offer = null;
     return this.#result('Okay.', 'documents');
   }
