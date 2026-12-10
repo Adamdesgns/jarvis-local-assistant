@@ -32,6 +32,7 @@ const { FolderWatchService } = require('./core/folder-watch');
 const { AutonomyService } = require('./core/autonomy-service');
 const { checkForUpdate } = require('./core/update-check');
 const Workspaces = require('./src/workspaces');
+const { trustedFocusApps } = require('./src/shortcuts');
 const updateRepo = require('./package.json').updateRepo || '';
 const proBuyUrl = require('./package.json').proBuyUrl || '';
 const { buildToolRegistry } = require('./core/tool-registry');
@@ -123,7 +124,10 @@ let heartbeat;
 let licenseService;
 let camerasInitialized = false;
 let currentSkin = 'classic';
-let gpuLabel = 'RTX 5060 · 8 GB';
+let gpuLabel = '';
+// Programs picked in the file dialog this session: the only new .exe paths
+// Focus mode will accept (src/shortcuts.js trustedFocusApps).
+const pickedApps = new Set();
 let previousCpu = null;
 
 const captureMode = Boolean(process.env.JARVIS_CAPTURE_PATH);
@@ -791,6 +795,18 @@ function setupIpc() {
     transcript.append('jarvis', result?.response);
     return result;
   });
+  // The answer to a "which one should I read?" list. No path means the list
+  // was closed, and nothing is read.
+  ipcMain.handle('document:pick', async (_event, payload) => {
+    if (!payload?.path) return router.declinePick(payload?.id);
+    transcript.append('you', `Read ${path.basename(String(payload.path))}`);
+    const result = await router.readPickedFile(payload.id, payload.path, {
+      onChunk: (piece) => sendEverywhere('ai:stream', { piece }),
+      onReset: () => sendEverywhere('ai:stream-reset', {})
+    });
+    transcript.append('jarvis', result?.response);
+    return result;
+  });
   // The record, as text, ready to paste. Reading it is deliberately a pull:
   // nothing streams the conversation anywhere on its own.
   ipcMain.handle('transcript:read', () => ({ text: transcript.read(), folder: transcript.dir }));
@@ -1044,6 +1060,9 @@ function setupIpc() {
         ? normalizeAssistantName(gatedPatch.assistantName)
         : defaultAssistantName(EDITION);
     }
+    if (Object.prototype.hasOwnProperty.call(gatedPatch, 'focusApps')) {
+      gatedPatch.focusApps = trustedFocusApps(gatedPatch.focusApps, previous.focusApps, pickedApps);
+    }
     if (refused.length) sendEverywhere('license:pro-refused', { refused });
     const updated = config.updateSettings(gatedPatch);
     applyLoginSetting(updated.startWithWindows);
@@ -1155,7 +1174,7 @@ function setupIpc() {
       const s = payload.settings;
       const patch = {
         searchRoots: s.searchRoots, pinnedFolders: s.pinnedFolders,
-        watchedFolders: s.watchedFolders, routines: s.routines, focusApps: s.focusApps,
+        watchedFolders: s.watchedFolders, routines: s.routines,
         profileName: s.profileName
       };
       // A backup without a workspace list leaves the current one alone. One
@@ -1168,10 +1187,25 @@ function setupIpc() {
           if (s.routines) patch.routines = cleaned.routines;
         }
       }
+      // A backup file may name apps JARVIS knows, but never bring in a program
+      // path of its own.
+      if (Array.isArray(s.focusApps)) patch.focusApps = trustedFocusApps(s.focusApps, config.getSettings().focusApps, pickedApps);
+      // Quick Commands stay out: a button's name could hide what it runs.
       config.updateSettings(patch);
     }
     folderWatch.start();
     return { ok: true, message: `Imported ${addedTasks} task${addedTasks === 1 ? '' : 's'} and ${addedMemories} note${addedMemories === 1 ? '' : 's'}, and restored your folders and routines.`, tasks: tasks.list(), memories: memory.list(100) };
+  });
+  ipcMain.handle('apps:known', () => tools.knownApplications());
+  ipcMain.handle('dialog:app', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose an app for Focus mode', properties: ['openFile'],
+      filters: [{ name: 'Programs', extensions: ['exe'] }]
+    });
+    const file = result.canceled ? '' : result.filePaths[0] || '';
+    if (!/\.exe$/i.test(file)) return null;
+    pickedApps.add(file);
+    return { label: path.basename(file).replace(/\.exe$/i, ''), path: file };
   });
   ipcMain.handle('dialog:folder', async (_event, title) => {
     const result = await dialog.showOpenDialog(mainWindow, { title: String(title || 'Select folder'), properties: ['openDirectory', 'createDirectory'] });

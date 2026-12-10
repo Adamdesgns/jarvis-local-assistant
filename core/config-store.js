@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DEFAULT_SETTINGS } = require('./defaults');
 const { cleanWorkspaces, dropLegacyWorkspaces } = require('../src/workspaces');
+const { cleanFocusApps, cleanQuickCommands } = require('../src/shortcuts');
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -15,6 +16,9 @@ function mergeSettings(defaults, saved) {
   result.projects = savedProjects && typeof savedProjects === 'object' && !Array.isArray(savedProjects)
     ? cleanWorkspaces(savedProjects)
     : clone(defaults.projects || {});
+  // Also the user's own lists, taken as saved.
+  result.quickCommands = cleanQuickCommands(result.quickCommands);
+  result.focusApps = cleanFocusApps(result.focusApps);
   result.applications = { ...clone(defaults.applications), ...((saved || {}).applications || {}) };
   result.moduleLayout = { ...clone(defaults.moduleLayout), ...((saved || {}).moduleLayout || {}) };
   result.routines = { ...clone(defaults.routines || {}), ...((saved || {}).routines || {}) };
@@ -64,6 +68,15 @@ function mergeSettings(defaults, saved) {
   // a dropped name stops trying to open it.
   if (Number(saved?.settingsVersion || 0) < 11) {
     Object.assign(result, dropLegacyWorkspaces(result.projects, result.routines));
+  }
+  // v12 stops shipping the developer's Focus mode apps and "start work"
+  // routine. Dropped only where they are still exactly as shipped (there was
+  // no way to edit them, short of the settings file).
+  if (Number(saved?.settingsVersion || 0) < 12) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (same(result.focusApps, ['chrome', 'vs code'])) result.focusApps = [];
+    const work = result.routines['start work'];
+    if (work && same(work.apps, ['chrome']) && same(work.folders, [])) delete result.routines['start work'];
   }
   //
   // Stamped from the defaults rather than a literal — this line was pinned to
@@ -124,7 +137,7 @@ class ConfigStore {
       'voiceEnabled', 'localVoiceEnabled', 'localVoiceModel', 'wakeWordEnabled',
       'wakeSensitivity', 'startWithWindows', 'minimizeToOrb', 'orbAlwaysOnTop',
       'motionMode', 'hiddenModules', 'moduleLayout', 'searchRoots', 'projects',
-      'focusApps', 'personality', 'pinnedFolders', 'recentFiles', 'watchedFolders', 'routines',
+      'focusApps', 'quickCommands', 'personality', 'pinnedFolders', 'recentFiles', 'watchedFolders', 'routines',
       'cameraAccounts', 'cameraAiDescriptions', 'cameraCloudVision', 'cameraVisionModel',
       'autonomyEnabled', 'schedulesEnabled', 'autonomyRules', 'autonomyNightStart', 'autonomyNightEnd',
       'skin', 'voiceName', 'orbBounds', 'fullScreen', 'cameraWindows', 'hiddenCameras', 'mobileEnabled', 'mobilePort', 'mobilePublicUrl',

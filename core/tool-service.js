@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const appFinder = require('./app-finder');
+const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -65,12 +67,14 @@ function fileInfo(fullPath, entry, stats) {
 }
 
 class ToolService {
-  constructor({ config, shell, app, emit, launchProcess }) {
+  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform }) {
     this.config = config;
     this.shell = shell;
     this.app = app;
     this.emit = emit || (() => {});
     this.launchProcess = launchProcess || spawn;
+    this.isInstalled = isInstalled || appFinder.isInstalled;
+    this.platform = platform || process.platform;
   }
 
   setEmitter(emit) {
@@ -92,12 +96,16 @@ class ToolService {
   async openApplication(name) {
     const application = this.resolveApplication(name);
     if (!application) return { ok: false, message: `I don't have an approved launcher for “${name}” yet.` };
-    if (process.platform !== 'win32') {
-      return { ok: false, message: `${application.canonical} is configured for Windows and will launch on your Alienware.` };
+    if (this.platform !== 'win32') {
+      return { ok: false, message: `${application.canonical} only opens on a Windows PC.` };
+    }
+    // Windows answers a missing app with its own raw error box, so look first.
+    if (!(await this.isInstalled(application.command))) {
+      return { ok: false, missing: true, message: `I couldn't find ${application.canonical} on this PC.` };
     }
     try {
       const commandArgs = ['/d', '/s', '/c', 'start', '""', application.command, ...(application.args || [])];
-      const child = spawn(process.env.ComSpec || 'cmd.exe', commandArgs, {
+      const child = this.launchProcess(process.env.ComSpec || 'cmd.exe', commandArgs, {
         detached: true, stdio: 'ignore', shell: false, windowsHide: false
       });
       child.unref();
@@ -133,7 +141,7 @@ class ToolService {
     }
 
     if (process.platform !== 'win32') {
-      return { ok: false, message: `${application.canonical} is configured for Windows and will close on your Alienware.` };
+      return { ok: false, message: `${application.canonical} only closes on a Windows PC.` };
     }
 
     return this.#gracefulClose(application.canonical, `${processName}.exe`);
@@ -294,17 +302,42 @@ class ToolService {
     } catch {}
   }
 
+  // The apps JARVIS knows by name, and whether each one is on this PC: the
+  // list Settings offers for Focus mode.
+  async knownApplications() {
+    const applications = this.config.getSettings().applications || {};
+    return Promise.all(Object.entries(applications).map(async ([name, details]) => ({
+      name, installed: await this.isInstalled(details.command)
+    })));
+  }
+
+  // A program the user picked in Settings with the file dialog.
+  async #openProgram({ label, path: file }) {
+    if (!fs.existsSync(file)) return { ok: false, missing: true, message: `I couldn't find ${label} on this PC.` };
+    try {
+      const problem = await withTimeout(this.shell.openPath(file), EXTERNAL_OPEN_TIMEOUT_MS, 'shell.openPath');
+      return problem
+        ? { ok: false, message: `${label} wouldn't open.` }
+        : { ok: true, message: `Opening ${label}.` };
+    } catch {
+      return { ok: false, message: `${label} wouldn't open.` };
+    }
+  }
+
   async openFocusMode() {
-    const apps = this.config.getSettings().focusApps || [];
-    const results = [];
-    for (const name of apps) results.push(await this.openApplication(name));
-    const opened = results.filter((item) => item.ok).length;
-    return {
-      ok: opened > 0,
-      message: opened > 0
-        ? `Focus mode is active. I opened ${opened} approved application${opened === 1 ? '' : 's'}.`
-        : 'Focus mode is configured, but none of its Windows applications could be opened.'
-    };
+    const apps = cleanFocusApps(this.config.getSettings().focusApps);
+    if (!apps.length) return { ok: false, message: "Focus mode doesn't have any apps yet. Pick your apps in Settings, under System." };
+    const opened = [];
+    const missing = [];
+    const failed = [];
+    for (const item of apps) {
+      const action = typeof item === 'string' ? await this.openApplication(item) : await this.#openProgram(item);
+      (action.ok ? opened : action.missing ? missing : failed).push(focusLabel(item));
+    }
+    const lines = [opened.length ? `Focus mode is on. I opened ${opened.join(', ')}.` : "Focus mode couldn't open any of your apps."];
+    if (missing.length) lines.push(`I skipped ${missing.join(', ')} because I couldn't find ${missing.length === 1 ? 'it' : 'them'} on this PC.`);
+    if (failed.length) lines.push(`I couldn't open ${failed.join(', ')}.`);
+    return { ok: opened.length > 0, message: lines.join(' ') };
   }
 
   async listDirectory(directory) {

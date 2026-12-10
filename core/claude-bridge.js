@@ -87,7 +87,7 @@ function createTranscript(userDataPath, { fsp = fs.promises } = {}) {
       await fsp.mkdir(folder, { recursive: true });
       const day = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
       const clock = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
-      const block = `\n## ${clock} — Adam\n\n${question}\n\n## ${clock} — Claude\n\n${answer}\n`;
+      const block = `\n## ${clock} — You\n\n${question}\n\n## ${clock} — Claude\n\n${answer}\n`;
       await fsp.appendFile(path.join(folder, `${day}.md`), block, 'utf8');
     }
   };

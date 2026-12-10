@@ -155,9 +155,41 @@
     while (box.children.length > 6) box.lastElementChild.remove();
   }
 
+  // The "which one should I read?" list. This skin has no file window, so the
+  // list uses the document overlay. Closing it reads nothing.
+  let closePicks = null;
+  function showPicks(files, onPick, onClose) {
+    const overlay = el('cc-doc-overlay');
+    const body = el('cc-doc-body');
+    if (!isActive() || !overlay || !body) return;
+    closePicks = onClose;
+    el('cc-doc-title').textContent = 'PICK A FILE TO READ';
+    body.replaceChildren(...files.map((file) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'project';
+      const mark = document.createElement('i'); mark.textContent = '◇';
+      const copy = document.createElement('span');
+      const name = document.createElement('b'); name.textContent = file.name;
+      const where = document.createElement('small'); where.textContent = file.path;
+      copy.append(name, where);
+      button.append(mark, copy);
+      button.addEventListener('click', () => onPick(file));
+      return button;
+    }));
+    overlay.hidden = false;
+  }
+
+  function hidePicks() {
+    if (!closePicks) return;
+    closePicks = null;
+    const overlay = el('cc-doc-overlay');
+    if (overlay) overlay.hidden = true;
+  }
+
   function showDocument(title, content) {
     const overlay = el('cc-doc-overlay');
     if (!overlay) return;
+    closePicks = null;
     const t = el('cc-doc-title'); if (t) t.textContent = String(title || 'DOCUMENT').toUpperCase();
     const body = el('cc-doc-body'); if (body) body.textContent = String(content || '');
     overlay.hidden = false;
@@ -245,7 +277,16 @@
     window.jarvis.onCamerasAlert((alert) => handleCameraAlert(alert));
     window.jarvis.onAutonomyEvent((action) => handleAutonomy(action));
     const docClose = el('cc-doc-close');
-    if (docClose) docClose.addEventListener('click', () => { const o = el('cc-doc-overlay'); if (o) o.hidden = true; });
+    if (docClose) docClose.addEventListener('click', () => {
+      const decline = closePicks;
+      closePicks = null;
+      const o = el('cc-doc-overlay'); if (o) o.hidden = true;
+      if (decline) decline();
+    });
+    // Clicking the dark space around a list closes it, as × does.
+    el('cc-doc-overlay')?.addEventListener('click', (event) => {
+      if (closePicks && event.target === event.currentTarget) docClose?.click();
+    });
     wireActions();
   }
 
@@ -255,5 +296,5 @@
 
   function activate() { refreshAll(); refreshCameras(); }
 
-  window.JarvisCommandCenter = { init, activate, setJarvisState, setResponse, renderTasks, renderActivity, renderProjects, showDocument };
+  window.JarvisCommandCenter = { init, activate, setJarvisState, setResponse, renderTasks, renderActivity, renderProjects, showDocument, showPicks, hidePicks };
 })();

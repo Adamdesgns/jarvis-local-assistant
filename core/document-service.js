@@ -407,7 +407,12 @@ class DocumentService {
 
   async planOrganization(location) {
     const directory = this.resolveLocation(location);
-    if (!directory || !this.isAllowed(directory)) throw new Error('Add that folder to approved search locations first.');
+    if (!directory || !this.isAllowed(directory)) {
+      const name = String(location || '').trim().replace(/^(?:my|the)\s+/i, '').replace(/^\w/, (letter) => letter.toUpperCase()) || 'That folder';
+      const home = ['documents', 'desktop', 'downloads'].includes(name.toLowerCase());
+      if (home && !fs.existsSync(path.join(os.homedir(), name))) throw new Error(`I couldn't find your ${name} folder on this PC.`);
+      throw new Error(`${name} isn't one of the folders I'm allowed to use. Add it in Settings, under System.`);
+    }
     const categories = {
       Images: new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']),
       Documents: new Set(['.pdf', '.docx', '.doc', '.xlsx', '.xls', '.csv', '.txt', '.md']),
@@ -417,15 +422,22 @@ class DocumentService {
     };
     const entries = await fs.promises.readdir(directory, { withFileTypes: true });
     const moves = [];
+    // What was there, so "nothing to move" can say why.
+    let loose = 0;
+    let folders = 0;
     for (const entry of entries) {
+      if (entry.isDirectory()) folders += 1;
       if (!entry.isFile()) continue;
+      // Windows' own hidden files: it puts them back, so they are not clutter.
+      if (/^(?:desktop\.ini|thumbs\.db)$/i.test(entry.name)) continue;
+      loose += 1;
       const extension = path.extname(entry.name).toLowerCase();
       const category = Object.entries(categories).find(([, extensions]) => extensions.has(extension))?.[0] || 'Other Files';
       const source = path.join(directory, entry.name);
       const destination = path.join(directory, category);
       if (!fs.existsSync(path.join(destination, entry.name))) moves.push({ source, destination, category });
     }
-    return { directory, moves };
+    return { directory, moves, loose, folders };
   }
 
   async applyOrganization(plan) {
