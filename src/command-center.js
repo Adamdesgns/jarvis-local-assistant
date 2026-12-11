@@ -103,7 +103,7 @@
       const copy = document.createElement('span');
       const b = document.createElement('b'); b.textContent = item.command || item.type || 'Activity';
       const small = document.createElement('small');
-      small.textContent = `${item.source || 'local'} · ${item.timestamp ? new Date(item.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}`;
+      small.textContent = `${window.BrainWords.answeredBy(item)} · ${item.timestamp ? new Date(item.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}`;
       copy.append(b, small); row.append(dot, copy); box.append(row);
     });
   }

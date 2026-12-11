@@ -305,16 +305,12 @@
           <section data-tab="brains">
             <h3>LOCAL BRAIN</h3>
             <div class="setup-status"><i id="ollama-light"></i><div><b id="ollama-title">CHECKING OLLAMA</b><span id="ollama-detail">No API key or credits required.</span></div></div>
-            <label>MODEL SIZE<select id="setting-ollama-preset">
-              <option value="qwen3:4b">SMALL · FASTEST · ~3 GB</option>
-              <option value="qwen3:8b">BALANCED · RECOMMENDED · ~5 GB</option>
-              <option value="qwen3:14b">ADVANCED · NEEDS 10+ GB OR RUNS SLOW</option>
-              <option value="custom">CUSTOM MODEL NAME</option>
-            </select></label>
-            <label>OLLAMA MODEL<input id="setting-ollama-model" value="qwen3:8b"></label>
+            <small>This is the AI model that answers when Local Core can’t. Local Core does files, tasks and apps by itself and never uses it.</small>
+            <label>MODEL SIZE<select id="setting-ollama-preset"></select></label>
+            <label>MODEL JARVIS USES<input id="setting-ollama-model" value="qwen3:8b" spellcheck="false"></label>
+            <small>Model Size is a shortcut that fills in the box under it. The model picked inside the Ollama app is separate and doesn’t change this one.</small>
             <button type="button" id="connect-ollama" class="primary-action">CONNECT / REPAIR OLLAMA</button>
             <button type="button" id="get-ollama" class="outline-action">INSTALL OLLAMA FOR WINDOWS</button>
-            <small>File search, tasks, and commands work even without Ollama. Ollama adds basic conversation.</small>
           </section>
           <section data-tab="brains">
             <h3>CLOUD BRAIN · OPTIONAL</h3>
@@ -669,6 +665,7 @@
     <script src="workspaces.js"></script>
     <script src="shortcuts.js"></script>
     <script src="glass.js"></script>
+    <script src="brain-words.js"></script>
     <script src="terminal-log.js"></script>
     <script src="terminal-ui.js"></script>
     <script src="terminal-session.js"></script>

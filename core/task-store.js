@@ -48,7 +48,9 @@ class TaskStore {
       status: 'open',
       notified: false,
       createdAt: new Date().toISOString(),
-      completedAt: null
+      completedAt: null,
+      // See core/kept-from.js.
+      ...(input.keptFrom ? { keptFrom: input.keptFrom } : {})
     };
     if (!task.title) throw new Error('A task needs a title.');
     this.items.unshift(task);
@@ -82,6 +84,7 @@ class TaskStore {
           project: task.project,
           priority: task.priority,
           repeat: task.repeat,
+          keptFrom: task.keptFrom,
           dueAt: nextDueDate(task.dueAt, task.repeat)
         });
         task.repeat = null;

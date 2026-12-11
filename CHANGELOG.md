@@ -1,5 +1,42 @@
 # JARVIS Changelog
 
+## 0.20.7 — December 11, 2026
+
+### Fixed — JARVIS made up files
+- Asked to find files, the local brain could name ones that don't exist. Its
+  answers are now checked against what's really on your PC, and an answer it
+  can't back up is replaced with an honest one.
+- "What's in my Downloads folder?" and "Where is my Downloads folder?" are
+  answered by Local Core from the real folder, with no AI guessing.
+
+### Fixed — the wrong Downloads folder
+- If you moved Downloads, Documents, or Desktop, JARVIS now asks Windows where
+  it really is. A moved folder still has to be added in Settings, under System,
+  before he can look inside.
+
+### Fixed — answers repeating in the Terminal
+- A reply no longer prints again for every word as it arrives.
+
+### Fixed — the Local Brain settings
+- The green light now means a model really loaded. Before, it could say online
+  when Ollama couldn't run anything.
+- JARVIS no longer swaps your chosen model for another. If it isn't downloaded,
+  he says so, and the button downloads it.
+- When Ollama breaks, he tells you what to do instead of reading out build
+  instructions.
+- The settings say what each box does, and which models are installed.
+
+### New — choose who answers
+- Start with "local:" to stay in Local Core, "ollama:" to go straight to
+  Ollama, or "cloud:" for the Cloud Brain. Ask "what can Local Core do" for the
+  list. The activity list now shows who answered.
+- A note or task saved with "local:" is never shown to an AI, not even later.
+
+### Also fixed
+- Reading and driving the screen works in the installed app.
+- "Forget" needs one exact word, so it can't delete the wrong note.
+- If voice setup fails, JARVIS says so instead of looking ready.
+
 ## 0.20.6 — December 9, 2026
 
 ### Fixed — JARVIS read a private file nobody picked

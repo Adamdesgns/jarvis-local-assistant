@@ -23,12 +23,14 @@ class MemoryStore {
     fs.writeFileSync(this.filePath, JSON.stringify(this.items, null, 2), 'utf8');
   }
 
-  add(text, project = 'general') {
+  // keptFrom: see core/kept-from.js.
+  add(text, project = 'general', keptFrom = '') {
     const item = {
       id: crypto.randomUUID(),
       text: String(text).trim(),
       project,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      ...(keptFrom ? { keptFrom } : {})
     };
     this.items.unshift(item);
     this.items = this.items.slice(0, 1000);
@@ -78,7 +80,8 @@ class MemoryStore {
         id: crypto.randomUUID(),
         text,
         project: item.project || 'general',
-        createdAt: item.createdAt || new Date().toISOString()
+        createdAt: item.createdAt || new Date().toISOString(),
+        ...(item.keptFrom ? { keptFrom: item.keptFrom } : {})
       });
       existing.add(text);
       added += 1;

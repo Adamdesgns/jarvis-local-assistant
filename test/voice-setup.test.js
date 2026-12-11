@@ -284,7 +284,7 @@ test('voice diagnostics: does not start python while setup is running', () => wi
   voice.endSetup('');
 }));
 
-// Opus review, 0.20.4: a check started just before Repair Voice kept running
+// Found in review, 0.20.4: a check started just before Repair Voice kept running
 // for up to 25 s and held the same files. Setup now stops it first.
 test('voice setup: stops a Voice Diagnostics check that was already running', () => withVoice(async (voice) => {
   const check = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['pipe', 'ignore', 'ignore'] });

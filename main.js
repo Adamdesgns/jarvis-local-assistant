@@ -32,6 +32,7 @@ const { FolderWatchService } = require('./core/folder-watch');
 const { AutonomyService } = require('./core/autonomy-service');
 const { checkForUpdate } = require('./core/update-check');
 const Workspaces = require('./src/workspaces');
+const { parse: parseBrainWord } = require('./src/brain-words');
 const { trustedFocusApps } = require('./src/shortcuts');
 const updateRepo = require('./package.json').updateRepo || '';
 const proBuyUrl = require('./package.json').proBuyUrl || '';
@@ -145,6 +146,7 @@ function summarizeAgentStep(step) {
   const args = step.args || {};
   switch (step.tool) {
     case 'search_files': return `Searching files${args.query ? `: “${args.query}”` : ''}…`;
+    case 'list_folder': return `Looking in ${args.folder || 'a folder'}…`;
     case 'read_file': return `Reading ${args.path ? path.basename(String(args.path)) : 'a file'}…`;
     case 'add_task': return `Adding task${args.title ? `: “${args.title}”` : ''}…`;
     case 'remember_note': return 'Saving a note…';
@@ -559,14 +561,7 @@ function createTray() {
 }
 
 function isAllowedPath(target) {
-  let resolved;
-  try { resolved = path.resolve(target); } catch { return false; }
-  const settings = config.getSettings();
-  const roots = [...(settings.searchRoots || []), ...Object.values(settings.projects || {}).filter(Boolean)];
-  return roots.some((root) => {
-    const base = path.resolve(root);
-    return resolved === base || resolved.startsWith(`${base}${path.sep}`);
-  });
+  return documents.isAllowed(target);
 }
 
 function cpuPercent() {
@@ -788,6 +783,7 @@ function setupIpc() {
     const project = typeof payload === 'object' && payload ? payload.project : 'general';
     transcript.append('you', text);
     const result = await router.handle(text, project, {
+      onBrain: (brain) => sendEverywhere('ai:brain', { brain }),
       onChunk: (piece) => sendEverywhere('ai:stream', { piece }),
       onReset: () => sendEverywhere('ai:stream-reset', {}),
       onStep: (step) => sendEverywhere('agent:step', { index: step.index, tool: step.tool, summary: summarizeAgentStep(step) })
@@ -988,7 +984,14 @@ function setupIpc() {
       return { ok: false, error: error.message };
     }
   });
-  ipcMain.handle('ollama:connect', () => ollama.connect());
+  // The button in Settings sends { thorough, model }: the model showing in the
+  // dialog becomes the chosen one, is downloaded if needed, and really loaded.
+  ipcMain.handle('ollama:connect', (_event, options) => {
+    const model = String(options?.model || '').trim().slice(0, 200);
+    if (model) config.updateSettings({ ollamaModel: model });
+    return ollama.connect({ thorough: options?.thorough === true });
+  });
+  ipcMain.handle('ollama:models', () => ollama.installedModels());
   ipcMain.handle('ollama:status', () => ollama.serverStatus());
   ipcMain.handle('openai:save-key', async (_event, key) => {
     const value = String(key || '').trim();
@@ -1076,6 +1079,8 @@ function setupIpc() {
     if (JSON.stringify(previous.watchedFolders || []) !== JSON.stringify(updated.watchedFolders || [])) {
       folderWatch.start();
     }
+    // A newly picked model shows up now, not at the next restart.
+    if (previous.ollamaModel !== updated.ollamaModel) ollama.connect().catch(() => {});
     if (previous.mobileEnabled !== updated.mobileEnabled || previous.mobilePort !== updated.mobilePort) syncMobileServer();
     if (previous.callEnabled !== updated.callEnabled || previous.callPort !== updated.callPort) syncCallServer();
     if (previous.schedulesEnabled !== updated.schedulesEnabled) {
@@ -1106,6 +1111,10 @@ function setupIpc() {
   ipcMain.handle('update:check', () => checkForUpdate(app.getVersion(), updateRepo));
   ipcMain.handle('update:open', (_event, url) => shell.openExternal(String(url || `https://github.com/${updateRepo}/releases/latest`)));
   ipcMain.handle('screen:describe', async (_event, question) => {
+    // The window checks this first; a screenshot is worth checking twice.
+    if (parseBrainWord(question, config.getSettings().assistantName).brain) {
+      return { ok: false, message: 'Looking at your screen uses the Cloud Brain, so I left it alone.' };
+    }
     if (!isPro(currentLicenseState())) {
       return { ok: false, message: 'Looking at your screen is a JARVIS Pro feature. Open Settings → PRO to unlock it.' };
     }
@@ -1114,7 +1123,7 @@ function setupIpc() {
     }
     // Privacy: tell every window we are viewing the screen, before and after.
     sendEverywhere('screen:viewing', { active: true });
-    log.write({ type: 'screen-view', command: question || 'look at my screen', response: 'Captured the screen for a one-time look.', source: 'vision' });
+    log.write({ type: 'screen-view', command: question || 'look at my screen', response: 'Captured the screen for a one-time look.', source: 'vision', brain: ai.cloudProvider() });
     try {
       const display = screen.getPrimaryDisplay();
       const { width, height } = display.size;
@@ -1567,7 +1576,7 @@ app.whenReady().then(async () => {
   // below, and `ai` cannot be passed to its own registry before `new
   // AIService(...)` returns. Both closures resolve once the module-level
   // `let` bindings are assigned, without reordering construction.
-  ai = new AIService(config, buildToolRegistry({ tools, tasks, memory, config, documents, getCameras: () => cameras, getAi: () => ai }));
+  ai = new AIService(config, buildToolRegistry({ tools, tasks, memory, config, documents, getCameras: () => cameras, getAi: () => ai }), { onLocalBrain: (note) => ollama?.noteReply(note) });
   ollama = new OllamaService({ config, emit: sendEverywhere });
   go2rtc = new Go2RtcManager({
     binaryPath: app.isPackaged

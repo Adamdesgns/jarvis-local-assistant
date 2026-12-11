@@ -6,6 +6,34 @@ const { matchQuip } = require('./quips');
 const { buildDrivePlan, describePlan } = require('./screen-planner');
 const { matchWorkspace } = require('../src/workspaces');
 const { asksForFile } = require('./file-pick');
+const { parseFolderRequest, parseSearchRequest } = require('./folder-requests');
+const brainWords = require('../src/brain-words');
+
+// What Local Core does on its own, with no AI model involved.
+const LOCAL_CORE_LIST = [
+  'Local Core does these by itself, without asking Ollama or the cloud:',
+  '• Folders: “where is my Downloads folder”, “what’s in my Downloads folder”',
+  '• Finding files: “find invoice”, “search inside documents for warranty”, “open budget.xlsx”',
+  '• Moving files: “move”, “copy”, “rename”, “delete”, “organize my Downloads”, “create a folder called Taxes in Documents”',
+  '• Tasks: “remind me to call Sam tomorrow at 3”, “show my tasks”, “finish call Sam”',
+  '• Notes: “remember that the spare key is in the shed”, “what do you remember about the key”',
+  '• Apps: “open Notepad”, “close Notepad”, “start focus mode”',
+  '• This PC: “what time is it”, “system status”, “morning briefing”, “shut down the computer”',
+  'Everything else goes to the brain you picked in Settings. Reading or summarizing a file does too.',
+  'To choose for yourself, start with “local:” to keep it in Local Core, “ollama:” to go straight to Ollama, or “cloud:” for the Cloud Brain. A note or task saved with “local:” is never shown to either one.'
+].join('\n');
+
+const KEPT_LOCAL = 'Local Core can’t do that one by itself. You asked me to keep it there, so I didn’t send it to Ollama or the cloud. Say “what can Local Core do” for the list.';
+
+// Stands in for the AI while a request is marked "local:".
+const NO_BRAIN = {
+  reply: async () => ({ ok: false, source: 'local-core', text: KEPT_LOCAL }),
+  answerFromDocuments: async () => ({ ok: false, source: 'local-core', text: KEPT_LOCAL })
+};
+
+function count(n, one, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
 
 // An approved drive plan must be exactly what was shown on the card — frozen
 // all the way down before it is stored, so nothing between approval and
@@ -126,7 +154,7 @@ class CommandRouter {
 
   // "Who's at the front door?" — match a camera by name, grab a fresh frame,
   // and let the vision model answer. Returns null when no camera matches.
-  async #cameraLook(text) {
+  async #cameraLook(text, stream = {}) {
     if (!this.cameras) return null;
     const match = text.match(/(?:who|what)(?:'s| is)\s+(?:at|on|outside|in front of)\s+(?:the\s+|my\s+)?(.+?)\??$/i)
       || text.match(/(?:show|check)\s+(?:me\s+)?(?:the\s+|my\s+)?(.+?)\s+camera\??$/i);
@@ -137,6 +165,8 @@ class CommandRouter {
     const camera = cameras.find((item) => item.name.toLowerCase() === wanted)
       || cameras.find((item) => item.name.toLowerCase().includes(wanted) || wanted.includes(item.name.toLowerCase()));
     if (!camera) return null;
+    // Describing a picture takes an AI model.
+    if (stream.brain === 'local') return this.#result(KEPT_LOCAL, 'local-core', { success: false });
     const shot = await this.cameras.getSnapshot(camera.key, { manual: true });
     if (!shot.ok) return this.#result(`I could not get a picture from ${camera.name}. ${shot.message}`, 'cameras', { success: false });
     if (typeof this.ai.describeCameraFrame !== 'function') {
@@ -146,12 +176,13 @@ class CommandRouter {
     if (!described.ok) {
       return this.#result(`I took a picture from ${camera.name}, but could not describe it. Install a vision model with "ollama pull gemma3:4b", or allow cloud analysis in Settings.`, 'cameras', { success: false });
     }
-    return this.#result(`${camera.name}: ${described.text}`, 'cameras');
+    return this.#result(`${camera.name}: ${described.text}`, 'cameras', { brain: described.source });
   }
 
   // Hands a question to Claude Code on this PC and speaks the answer back.
   // Answers only — the bridge blocks every tool that could change anything.
   async #askClaude(question, stream = {}) {
+    if (stream.brain === 'local') return this.#result(KEPT_LOCAL, 'local-core', { success: false });
     if (stream.unattended) {
       return this.#result('Asking Claude needs you at the desk, sir — I\'ve left it for you.', 'claude', { success: false });
     }
@@ -228,14 +259,80 @@ class CommandRouter {
     );
   }
 
+  // The AI for this request, or the stand-in that never asks one.
+  #brain(stream = {}) {
+    return stream.brain === 'local' ? NO_BRAIN : this.ai;
+  }
+
+  // Anything Local Core has no answer for goes to the brain.
+  async #askBrain(text, project, stream = {}) {
+    const mode = this.config.getSettings().aiMode || 'local';
+    if (stream.brain === 'cloud' && mode === 'local') {
+      return this.#result('Brain Mode is set to Local in Settings, so nothing goes to the cloud. Change it under Brains if you want to use “cloud:”.', 'local-core', { success: false });
+    }
+    const forceMode = { ollama: 'local', cloud: 'cloud' }[stream.brain];
+    const usesCloud = (forceMode || mode) !== 'local' && this.ai.hasCloudKey?.() !== false;
+    if (stream.brain !== 'local') stream.onBrain?.(usesCloud ? 'cloud' : 'ollama');
+    // Notes and tasks saved with "local:" stay out (core/kept-from.js).
+    const memories = this.memory.search(text, 1000).filter((item) => item.keptFrom !== 'ai').slice(0, 4);
+    const openTasks = this.tasks.list({ status: 'open' }).filter((item) => item.keptFrom !== 'ai').slice(0, 10);
+    const aiResult = await this.#brain(stream).reply(text, { memories, project, ...(forceMode ? { forceMode } : {}), ...(stream.brain === 'ollama' ? { keepLocal: true } : {}), onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: openTasks, unattended: stream.unattended === true });
+    const extra = { detail: aiResult.detail, success: aiResult.ok };
+    // When the brain used a tool that changed local state, hand the fresh
+    // list back so the modules redraw instead of showing stale data.
+    const usedTools = aiResult.usedTools || [];
+    if (usedTools.includes('add_task')) extra.tasks = this.tasks.list({ status: 'open' });
+    if (usedTools.includes('remember_note')) extra.memories = this.memory.list(30);
+    return this.#result(aiResult.text, aiResult.source, extra);
+  }
+
+  // "Where is / what's in my Downloads folder?" Null when the name is not a
+  // place, so the request carries on as if it had never been asked here.
+  async #aboutFolder({ kind, name }) {
+    const place = this.documents?.findPlace?.(name);
+    if (!place) return null;
+    if (kind === 'where') {
+      const rest = place.allowed ? '' : ' I’m not allowed to look inside it yet. You can add it in Settings, under System.';
+      return this.#result(`${place.label} is at ${place.path}.${rest}`, 'files');
+    }
+    if (!place.allowed) {
+      return this.#result(`${place.label} is at ${place.path}, and that isn’t one of the folders I’m allowed to use. You can add it in Settings, under System.`, 'files', { success: false });
+    }
+    let inside;
+    try { inside = await this.documents.listFolder(place.path); }
+    catch { return this.#result(`I couldn’t open ${place.path}.`, 'files', { success: false }); }
+    const { folders, files } = inside;
+    if (!folders.length && !files.length) return this.#result(`${place.label} is empty. It’s at ${place.path}.`, 'files');
+    const total = [folders.length && count(folders.length, 'folder'), files.length && count(files.length, 'file')].filter(Boolean).join(' and ');
+    const all = files.length ? files : folders;
+    const shown = all.slice(0, 8);
+    const more = all.length - shown.length;
+    return this.#result(
+      [`${place.label} has ${total}. It’s at ${place.path}.`, files.length ? 'Newest files:' : 'Folders:', ...shown.map((item) => `• ${item}`), ...(more > 0 ? [`…and ${more} more.`] : [])].join('\n'),
+      'files',
+      { browse: place.path, say: `${place.label} has ${total}.${files.length ? ` The newest is ${files[0]}.` : ''}` }
+    );
+  }
+
+  // "search_files photos": the names that match, and nothing is opened.
+  async #namesOfFiles(query) {
+    const files = await this.tools.searchFiles(query);
+    if (!files.length) return this.#result(`I couldn’t find “${query}” in your approved folders.`, 'files', { files: [], query });
+    return this.#result(`I found ${count(files.length, 'match', 'matches')} for “${query}”. Choose the one you want.`, 'files', { files, query, needsChoice: true });
+  }
+
   async handle(rawText, project = 'general', stream = {}) {
     const before = this.dismissals;
-    const text = cleanTarget(rawText);
+    const asked = cleanTarget(rawText);
+    // "local: ...", "ollama: ..." and "cloud: ..." say who may answer.
+    const name = this.config.getSettings().assistantName;
+    const { brain, text } = brainWords.parse(asked, name);
+    if (brain) stream = { ...stream, brain };
     if (!text) return this.#result('I didn’t catch a command.', 'local-core');
     const security = classifyCommand(text);
     if (security.level === 'blocked') {
       const result = this.#result(security.reason, 'safety', { blocked: true });
-      this.#log(text, result);
+      this.#log(asked, result);
       return result;
     }
     if (security.level === 'confirm') {
@@ -250,6 +347,12 @@ class CommandRouter {
       });
     }
 
+    if (brain === 'ollama' || brain === 'cloud') {
+      const sent = await this.#askBrain(text, project, stream);
+      this.#log(asked, sent);
+      return sent;
+    }
+
     // The sense of humor gets first crack once safety has had its say. A quip
     // may only replace an answer JARVIS couldn't give anyway (see quips.js) —
     // today that's the 911 house line while defense mode is up.
@@ -258,7 +361,7 @@ class CommandRouter {
       // A quip may stage a scene (red alert, alarm, delayed punchline). The
       // effect travels to the renderer, which owns the theatre.
       const quipResult = this.#result(quip.reply, 'local-core', quip.effect ? { effect: quip.effect } : {});
-      this.#log(text, quipResult);
+      this.#log(asked, quipResult);
       return quipResult;
     }
 
@@ -273,7 +376,7 @@ class CommandRouter {
     const claudeAsk = text.match(/^(?:jarvis[,\s]*)?ask\s+claude\b[,:]?\s*(.*)$/i);
     if (claudeAsk) {
       const askResult = await this.#askClaude(cleanTarget(claudeAsk[1]), stream);
-      this.#log(text, askResult);
+      this.#log(asked, askResult);
       return askResult;
     }
 
@@ -284,7 +387,7 @@ class CommandRouter {
     const screenAsk = /^(?:jarvis[,\s]*)?(?:can you\s+)?(?:read|check)\s+(?:my|the)\s+screen\b|^what(?:'s| is| are)\s+(?:on\s+)?(?:my|the)\s+(?:screen|display)\b|^what\s+windows?\s+(?:are|do i have)\b|^what\s+am\s+i\s+looking\s+at\b/i;
     if (screenAsk.test(text)) {
       const seenResult = await this.#readScreen(stream);
-      this.#log(text, seenResult);
+      this.#log(asked, seenResult);
       return seenResult;
     }
 
@@ -300,17 +403,28 @@ class CommandRouter {
       || /^(?:jarvis[,\s]*)?switch\s+to\s+(?:notepad|(?:file\s+)?explorer|files)$/i.test(text);
     if (driveAsk) {
       const driveResult = this.#driveScreen(text, stream);
-      this.#log(text, driveResult);
+      this.#log(asked, driveResult);
       return driveResult;
     }
 
-    const cameraLook = await this.#cameraLook(text);
+    const cameraLook = await this.#cameraLook(text, stream);
     if (cameraLook) {
-      this.#log(text, cameraLook);
+      this.#log(asked, cameraLook);
       return cameraLook;
     }
 
-    if (smallTalk) {
+    const folderAsk = parseFolderRequest(text);
+    const folderAnswer = folderAsk && await this.#aboutFolder(folderAsk);
+    const fileSearch = parseSearchRequest(text);
+
+    if (folderAnswer) {
+      result = folderAnswer;
+    } else if (fileSearch) {
+      result = await this.#namesOfFiles(fileSearch);
+    } else if (brainWords.asksForLocalList(text, name)) {
+      // The screen gets the whole list; a spoken one would take a minute.
+      result = this.#result(LOCAL_CORE_LIST, 'local-core', { say: 'Here’s what Local Core can do. It’s on your screen.' });
+    } else if (smallTalk) {
       result = this.#result(smallTalk, 'local-core');
     } else if (/^(help|what can you do|show commands)$/i.test(text)) {
       result = this.#result('I can track work, remember notes, read and summarize documents, search inside files, create folders and reports, open apps, and safely organize approved folders.', 'local-core');
@@ -328,7 +442,7 @@ class CommandRouter {
       const dueAt = parseDueDate(title) || (repeat ? new Date(Date.now() + 86400000).toISOString() : null);
       title = title.replace(/\b(?:every|each)\s+(?:day|morning|week|month)\b|\b(?:daily|weekly|monthly)\b/gi, '')
         .replace(/\b(today|tomorrow|morning|afternoon|evening)\b/gi, '').replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi, '').replace(/\s+/g, ' ').trim();
-      const task = this.tasks.add({ title, project, dueAt, repeat });
+      const task = this.tasks.add({ title, project, dueAt, repeat, ...(stream.brain === 'local' ? { keptFrom: 'ai' } : {}) });
       result = this.#result(
         `Added to ${project === 'general' ? 'your task list' : project}: ${task.title}${repeat ? ` — repeats ${repeat}` : ''}`,
         'tasks',
@@ -380,7 +494,7 @@ class CommandRouter {
         : this.#result(`I couldn't match an open task to “${query}.”`, 'tasks');
     } else if (/^(?:remember(?: that)?|make a note(?: that)?|note(?: that)?)\s+(.+)/i.test(text)) {
       const note = text.match(/^(?:remember(?: that)?|make a note(?: that)?|note(?: that)?)\s+(.+)/i)[1];
-      this.memory.add(note, detectProject(note, settings.projects));
+      this.memory.add(note, detectProject(note, settings.projects), stream.brain === 'local' ? 'ai' : '');
       result = this.#result(`Remembered: ${note}`, 'memory');
     } else if (/^(?:new|start a new|reset(?: the)?)\s+(?:conversation|chat|session)$/i.test(text)) {
       this.ai.resetSession?.(project);
@@ -408,7 +522,7 @@ class CommandRouter {
       if (!passages.length) {
         result = this.#result(`I couldn’t find anything about “${question}” in your approved documents.`, 'documents', { files: [] });
       } else {
-        const aiResult = await this.ai.answerFromDocuments(question, passages, { project, onChunk: stream.onChunk, onReset: stream.onReset, unattended: stream.unattended === true });
+        const aiResult = await this.#brain(stream).answerFromDocuments(question, passages, { project, onChunk: stream.onChunk, onReset: stream.onReset, unattended: stream.unattended === true });
         // Turn the cited passages into clickable file rows the user can open.
         const seen = new Set();
         const files = (aiResult.sources || []).filter((s) => { if (seen.has(s.path)) return false; seen.add(s.path); return true; })
@@ -418,7 +532,7 @@ class CommandRouter {
           .join('  ·  ');
         const answerText = aiResult.ok === false ? aiResult.text : `${aiResult.text}\n\nSources: ${legend}`;
         result = this.#result(answerText, aiResult.ok !== false ? 'documents' : aiResult.source, {
-          files, query: question, sources: aiResult.sources, detail: aiResult.detail, success: aiResult.ok !== false
+          files, query: question, sources: aiResult.sources, brain: aiResult.source, detail: aiResult.detail, success: aiResult.ok !== false
         });
       }
     } else if (this.documents && /^(?:search|find|look)\s+(?:inside|through)\s+(?:my\s+)?documents?\s+(?:for\s+)?(.+)/i.test(text)) {
@@ -459,14 +573,14 @@ class CommandRouter {
       }
     } else if (this.documents && /^create\s+(?:a\s+)?report(?:\s+(?:called|named))?\s+(.+?)\s+(?:about|on)\s+(.+)$/i.test(text)) {
       const [, name, topic] = text.match(/^create\s+(?:a\s+)?report(?:\s+(?:called|named))?\s+(.+?)\s+(?:about|on)\s+(.+)$/i);
-      const draft = await this.ai.reply(`Write a concise, useful Markdown report about: ${topic}. Use a title, short summary, key points, and next actions.`, { unattended: stream.unattended === true });
+      const draft = await this.#brain(stream).reply(`Write a concise, useful Markdown report about: ${topic}. Use a title, short summary, key points, and next actions.`, { unattended: stream.unattended === true });
       if (!draft.ok) result = this.#result(draft.text, draft.source, { success: false });
       else if (stream.unattended) {
         result = this.#result(`This file action needs you at the desk, sir — I've left it for you.`, 'safety', { success: false });
       } else {
         try {
           const created = await this.documents.createTextFile('documents', name, draft.text, '.md');
-          result = this.#result(`${created.message} I saved the report in your approved Documents folder.`, 'documents', { createdPath: created.path, success: true });
+          result = this.#result(`${created.message} I saved the report in your approved Documents folder.`, 'documents', { createdPath: created.path, success: true, brain: draft.source });
         } catch (error) {
           result = this.#result(error.message, 'documents', { success: false });
         }
@@ -630,7 +744,7 @@ class CommandRouter {
       } else if (!this.defense) {
         result = this.#result('Defense mode is not set up on this PC.', 'defense', { success: false });
       } else {
-        const entry = await this.defense.requestEnter({ kind: 'manual' });
+        const entry = await this.defense.requestEnter({ kind: 'manual' }, { noBrain: stream.brain === 'local' });
         result = entry.ok
           ? this.#result(entry.message, 'defense', { defense: 'enter' })
           : this.#result(entry.message, 'defense', { success: false });
@@ -642,20 +756,14 @@ class CommandRouter {
     } else if (isBattleRequest(text)) {
       // Words only — safe attended or unattended. The rules ride in the prompt.
       const { topic } = isBattleRequest(text);
-      const bars = await this.ai.reply(buildBattlePrompt(topic), { onChunk: stream.onChunk, onReset: stream.onReset, unattended: stream.unattended === true });
-      result = this.#result(bars.text, 'battle', { success: bars.ok !== false });
+      const bars = await this.#brain(stream).reply(buildBattlePrompt(topic), { onChunk: stream.onChunk, onReset: stream.onReset, unattended: stream.unattended === true });
+      result = this.#result(bars.text, 'battle', { success: bars.ok !== false, brain: bars.source });
     } else {
-      const memories = this.memory.search(text, 4);
-      const aiResult = await this.ai.reply(text, { memories, project, onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: this.tasks.list({ status: 'open' }).slice(0, 10), unattended: stream.unattended === true });
-      const extra = { detail: aiResult.detail, success: aiResult.ok };
-      // When the brain used a tool that changed local state, hand the fresh
-      // list back so the modules redraw instead of showing stale data.
-      const usedTools = aiResult.usedTools || [];
-      if (usedTools.includes('add_task')) extra.tasks = this.tasks.list({ status: 'open' });
-      if (usedTools.includes('remember_note')) extra.memories = this.memory.list(30);
-      result = this.#result(aiResult.text, aiResult.source, extra);
+      result = await this.#askBrain(text, project, stream);
     }
-    this.#log(text, result);
+    // A refusal is just a refusal, with no file list or document beside it.
+    if (result.response === KEPT_LOCAL) result = this.#result(KEPT_LOCAL, 'local-core', { success: false });
+    this.#log(asked, result);
     return result;
   }
 
@@ -664,6 +772,9 @@ class CommandRouter {
   // file's full name ("read budget.pdf"). See core/file-pick.js for why.
   async #readOrOffer(query, matches, stream = {}) {
     if (stream.stopped?.()) return this.#result('Okay.', 'documents');
+    // Summarizing takes an AI, so "local:" stops here. Offering a list would
+    // lose track of that word by the time a file is clicked.
+    if (stream.brain === 'local') return this.#result(KEPT_LOCAL, 'local-core', { success: false });
     if (!matches.length) {
       // files: [] lets the window put its search display away.
       return this.#result(`I couldn't find a readable document matching “${query}.”`, 'documents', { files: [], query, spoken: true });
@@ -689,7 +800,7 @@ class CommandRouter {
       // untrustedContent: the document's text rides in this prompt, so the
       // brain gets zero tools and the exchange stays out of history — a
       // planted file must never reach remember_note (TRAP audit, 41a).
-      const summary = await this.ai.reply(`Summarize this document clearly. Start with what it is, then list the important points and any actions or deadlines.\n\nDOCUMENT: ${document.name}\n\n${document.text}`, { unattended: stream.unattended === true, untrustedContent: true });
+      const summary = await this.#brain(stream).reply(`Summarize this document clearly. Start with what it is, then list the important points and any actions or deadlines.\n\nDOCUMENT: ${document.name}\n\n${document.text}`, { unattended: stream.unattended === true, untrustedContent: true });
       if (stream.stopped?.()) return this.#result('Okay.', 'documents', { read: true });
       return this.#result(summary.text, summary.source, { read: true, document: item, success: summary.ok, detail: document.truncated ? 'The document was long, so JARVIS summarized the first section.' : '' });
     } catch (error) {
@@ -785,7 +896,7 @@ class CommandRouter {
   }
 
   #log(command, result) {
-    this.log.write({ type: 'command', command, response: result.response, source: result.source, blocked: Boolean(result.blocked), approvalRequired: Boolean(result.approval) });
+    this.log.write({ type: 'command', command, response: result.response, source: result.source, ...(result.brain ? { brain: result.brain } : {}), blocked: Boolean(result.blocked), approvalRequired: Boolean(result.approval) });
   }
 }
 

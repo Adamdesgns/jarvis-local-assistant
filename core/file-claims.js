@@ -1,0 +1,107 @@
+// The brain may only name files that really exist. Asked to find photos, a
+// tester's local model answered "I found vacation_photos.zip,
+// family_reunion.jpg and dog_pics.png"; none of them were on his PC. Telling
+// the model not to invent things was already in its instructions, so the
+// answer is now checked against what the tools returned.
+//
+// It has to be just as careful the other way: an answer thrown out for no
+// reason is as bad as a made-up one. So it only judges answers that are about
+// the user's own files, and skips names the answer isn't claiming to have seen
+// ("I couldn't find taxes.pdf", "want me to make list.txt?", a web link).
+
+const ENDINGS = 'pdf|docx?|xlsx?|pptx?|csv|txt|md|rtf|odt|json|log|xml|ya?ml|html?|css|jsx?|tsx?|py|ps1|bat|cmd|ini|zip|7z|rar|tar|gz|jpe?g|png|gif|webp|svg|bmp|tiff?|heic|raw|psd|dwg|dxf|mp3|mp4|m4a|ogg|wav|flac|mov|avi|mkv|webm|exe|msi|iso|eml|epub';
+const ENDS_LIKE_A_FILE = new RegExp(`\\.(?:${ENDINGS})$`, 'iu');
+// The last unbroken word of a name: "Trip Report.txt" is checked as
+// "report.txt". Taking whole words first keeps this quick on any text.
+const WORD = /[\p{L}\p{N}_.()-]+/gu;
+const LINK = /\b(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|org|net|io|gov|edu|dev)\/\S*/gi;
+// Parts of Windows, which help with the PC is full of ("restart explorer.exe").
+const WINDOWS_PARTS = /\.(?:exe|msi|bat|cmd|ps1|ini|log)$/i;
+// Products that only look like files.
+const NOT_FILES = /^(?:node|next|nuxt|vue|react|three|d3|express|pdf|p5|chart|moment|socket|discord)\.js$/i;
+
+const FILE_TOOLS = new Set(['search_files', 'read_file', 'list_folder']);
+const ABOUT_FILES = /\b(?:files?|folders?|director(?:y|ies)|downloads?|documents?|desktop|pictures?|photos?|images?|screenshots?|videos?|pdfs?|invoices?|receipts?|spreadsheets?|resumes?|drawings?|search_files|list_folder)\b/i;
+// The user's own files, rather than files in general.
+const THEIR_FILES = /\bmy\b|\bsearch_files\b|^\s*(?:find|search|look for)\b|\b(?:downloads|documents|desktop|pictures) folder\b|\b(?:do|did) I (?:have|download|save)\b|\bon (?:this|the) (?:pc|computer)\b/i;
+const HOW_TO = /\bhow (?:do|does|can|could|would|should|to)\b|\bexample\b|\b(?:write|code|build|make|create)\b.*\b(?:page|site|script|program|app|code|function|batch|macro)\b|\bname for\b|\b(?:rename|suggest)\b/i;
+// The answer says it looked: "I found", "you have 2", "in your Downloads".
+const SAW_THEM = /\bI(?:['’]ve| have)? (?:found|see|located)\b|\bwhat I (?:see|found)\b|\byou(?:['’]ve got| have) (?:got )?(?:\d+|an?|one|two|three|four|five|several|some|these|the following)\b|\b(?:in|on|from) your (?:downloads|documents|desktop|pictures|computer|pc)\b|\byour (?:files|photos|pictures|documents|downloads) (?:are|include)\b/i;
+const FOUND_SOME = /\bI(?:['’]ve| have)? found (?:\d+|an?|one|two|three|four|five|several|some|these|the following) (?:[\w-]+ ){0,2}files?\b/i;
+// Not a claim that the file is there.
+const NOT_THERE = /\b(?:no|not|nothing|none|never|cannot|without|unable|failed|missing|zero)\b|n['’]t\b/i;
+const AN_OFFER = /\b(?:want me to|would you like me to|shall I|should I|I can (?:make|create|save|name|call)|could be called)\b/i;
+const SUGGESTED = /\b(?:rename|renam(?:ed|ing)|save|call|name)\b[^\n]{0,60}(?:\bto|\bas|\bit|\bsomething like)\s*[`"“]?$/i;
+
+const UNSURE = 'I can’t confirm the files I was about to name, so I’m leaving them out. Say “list my Downloads folder” or “find” and a word from the name, and I’ll check for real.';
+
+function aboutFiles(text) {
+  return ABOUT_FILES.test(String(text || ''));
+}
+
+function isFileTool(name) {
+  return FILE_TOOLS.has(name);
+}
+
+// Every file name the answer says is there.
+function namesIn(answer) {
+  const names = [];
+  for (const clause of String(answer || '').replace(LINK, ' ').split(/[.!?]\s|\n|;|:\s|,?\s+(?:but|however|though|although)\b|,\s+the (?:closest|nearest)\b/)) {
+    if (NOT_THERE.test(clause) || AN_OFFER.test(clause)) continue;
+    for (const match of clause.matchAll(WORD)) {
+      const name = match[0].replace(/^[.()-]+|[.()-]+$/g, '');
+      if (!ENDS_LIKE_A_FILE.test(name) || NOT_FILES.test(name)) continue;
+      if (SUGGESTED.test(clause.slice(Math.max(0, match.index - 80), match.index))) continue;
+      names.push(name.toLowerCase());
+    }
+  }
+  return [...new Set(names)];
+}
+
+function parsed(message) {
+  try { return JSON.parse(message.content); } catch { return null; }
+}
+
+// What the brain was really told: the user's words, its own checked replies,
+// and tool results that worked. A failed tool call proves nothing, and its
+// error text can repeat the very path the model made up.
+function evidenceFrom(messages) {
+  return (messages || []).map((message) => {
+    if (message.role === 'tool' && parsed(message)?.ok === false) return '';
+    // A reply that called tools is the model's plan, not a fact.
+    if (message.role === 'assistant' && Array.isArray(message.toolCalls)) return '';
+    // Tool results are JSON: a new line in a file arrives as \\n.
+    return String(message.content || '').replace(/\\[nrt]/g, ' ');
+  }).join('\n').toLowerCase();
+}
+
+// "data.jpg" is no proof of "a.jpg".
+function backedUp(name, evidence) {
+  for (let at = evidence.indexOf(name); at >= 0; at = evidence.indexOf(name, at + 1)) {
+    if (at === 0 || !/[\p{L}\p{N}_]/u.test(evidence[at - 1])) return true;
+  }
+  return false;
+}
+
+// The answer, or the honest line in its place.
+function checkedAnswer({ answer, userText, messages, usedTools }) {
+  const asked = String(userText || '');
+  const looked = (usedTools || []).some(isFileTool);
+  if (!looked && !aboutFiles(asked)) return answer;
+
+  // A file that was opened may mention any other file it likes.
+  const opened = (messages || []).some((message) => message.role === 'tool' && message.name === 'read_file' && parsed(message)?.ok === true);
+  const strict = looked ? !opened : THEIR_FILES.test(asked) && !HOW_TO.test(asked);
+  const saysItLooked = SAW_THEM.test(String(answer || ''));
+  if (!strict && !saysItLooked) return answer;
+
+  const names = namesIn(answer).filter((name) => looked || saysItLooked || !WINDOWS_PARTS.test(name));
+  const evidence = evidenceFrom(messages);
+  if (names.some((name) => !backedUp(name, evidence))) return UNSURE;
+  // "I found 3 files", having never looked.
+  const listedBefore = (messages || []).some((message) => message.role === 'assistant' && namesIn(message.content).length);
+  if (!looked && !names.length && !listedBefore && FOUND_SOME.test(String(answer || ''))) return UNSURE;
+  return answer;
+}
+
+module.exports = { aboutFiles, isFileTool, checkedAnswer, UNSURE };

@@ -66,8 +66,8 @@ Without this, JARVIS still handles tasks, reminders, notes and files. Local chat
 
 1. Download and install **[Ollama for Windows](https://ollama.com/download/windows)** (just click Next until it's done).
 2. Back in JARVIS, open **Settings** (⚙) and click the **BRAINS** tab.
-3. Click **CONNECT / REPAIR OLLAMA**. If it already says **OLLAMA CONNECTED**, you're done.
-4. JARVIS downloads its chat model (about 5 GB). The button shows **DOWNLOADING LOCAL BRAIN** and a percentage while it works. Leave it running until the button reads **OLLAMA CONNECTED** and the status at the top of the tab reads **LOCAL BRAIN ONLINE** with a green light.
+3. Click the gold button: **CONNECT / REPAIR OLLAMA** or **TEST LOCAL BRAIN**. If it already says **OLLAMA CONNECTED**, you're done.
+4. The first time, JARVIS downloads its chat model (about 5 GB). The button shows **DOWNLOADING LOCAL BRAIN** and a percentage while it works. Leave it running until the button reads **OLLAMA CONNECTED** and the status at the top of the tab reads **LOCAL BRAIN ONLINE** with a green light.
 
 ---
 
@@ -96,6 +96,7 @@ Only if you want it. You can paste your own **Claude (Anthropic)** or **OpenAI**
 | Windows won't let me open the installer | Click **More info → Run anyway** (Step 2) |
 | Voice says it's not ready | Settings → **VOICE DIAGNOSTICS** → **REPAIR VOICE**, then test again |
 | He doesn't hear "Hey Jarvis" | Check Windows **Settings → Privacy → Microphone** is on for desktop apps. Speak a little closer to the mic |
+| **LOCAL BRAIN NOT WORKING** | Read the line under it: it says what's wrong and what to do |
 | "Ollama is offline" | Open Ollama from the Start menu, then click **CONNECT / REPAIR OLLAMA** |
 | Panels ended up somewhere odd | **＋ Modules** button (top) → **RESET DEFAULT LAYOUT** |
 | I want to start over | Settings → **BACKUP & RESTORE → EXPORT MY DATA** first, then uninstall from Windows **Installed apps** and reinstall |

@@ -107,22 +107,23 @@ class DefenseService {
   // The single seam every entry goes through — manual (router/IPC) and
   // automatic (gate expiry) alike. The Pro check lives here because defense
   // mode is the camera module's posture and cameras are Pro.
-  async requestEnter(reason) {
+  // noBrain: "local: defense mode" opens the board without the spoken read.
+  async requestEnter(reason, { noBrain = false } = {}) {
     if (!isPro(this.config.getSettings().license)) {
       return { ok: false, message: 'Defense mode rides with the cameras, which are a JARVIS Pro feature.' };
     }
     if (this.active) return { ok: false, message: 'Defense mode is already up, sir.' };
-    await this.#enter(reason);
+    await this.#enter(reason, noBrain);
     return { ok: true, message: 'Defense mode. All cameras coming up.' };
   }
 
-  async #enter(reason) {
+  async #enter(reason, noBrain = false) {
     const { alert, headlines } = await this.#situation();
     // The read is best-effort: a storm with the brain offline must still
     // show the cameras. Composed ONCE per entry — refreshes never re-speak.
     let read = '';
     try {
-      const reply = await this.ai.reply(buildSituationReadPrompt(reason, alert, headlines), { unattended: false });
+      const reply = noBrain ? null : await this.ai.reply(buildSituationReadPrompt(reason, alert, headlines), { unattended: false });
       if (reply && reply.ok !== false && reply.text) read = reply.text;
     } catch { /* the board opens anyway */ }
     this.active = true;

@@ -267,6 +267,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(10px) }
 .settings-grid section { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); background: rgba(255, 255, 255, .015) }
 .settings-grid h3 { margin: 0 0 var(--s3); color: var(--accent); font: 500 var(--text-sm) var(--font); letter-spacing: var(--track-wide); text-transform: uppercase }
 .settings-grid small { display: block; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; margin-top: var(--s2) }
+.settings-grid small + button { margin-top: var(--s3) }
+.settings-grid section > button { margin-bottom: var(--s2) }
 .setup-status { display: grid; grid-template-columns: 12px 1fr; gap: var(--s2); align-items: center; margin-bottom: var(--s3) }
 .setup-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent-tint-35) }
 .setup-status b, .setup-status span { display: block }

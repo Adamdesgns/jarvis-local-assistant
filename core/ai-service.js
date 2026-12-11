@@ -1,6 +1,9 @@
 const { toolSpecs, executeToolCall } = require('./tool-registry');
 const { onlyPickedFiles } = require('./file-pick');
 const { runAgent } = require('./agent-loop');
+const { aboutFiles, isFileTool, checkedAnswer } = require('./file-claims');
+const { maySee } = require('./kept-from');
+const { pickModel, explainOllamaError } = require('./ollama-service');
 const { normalizeOllama, normalizeAnthropic, anthropicTools, OpenAIResponsesSession } = require('./brain-adapters');
 
 // Unattended runs (scheduled tasks firing with nobody watching) get an
@@ -41,9 +44,12 @@ function accumulateStreamChunk(state, chunk) {
 }
 
 class AIService {
-  constructor(config, registry = null) {
+  // onLocalBrain hears how each Ollama answer went ({ ok, model, error }), so
+  // Settings can show what is really true about the local brain.
+  constructor(config, registry = null, { onLocalBrain } = {}) {
     this.config = config;
     this.registry = registry;
+    this.onLocalBrain = onLocalBrain || (() => {});
     // Rolling conversation history per project so follow-up questions work.
     this.sessions = new Map();
   }
@@ -60,8 +66,17 @@ class AIService {
     // a fully-tooled conversation. Centralized here so every path obeys.
     if (context && context.untrustedContent === true) return;
     const history = this.#history(context && context.project);
-    history.push({ role: 'user', content: userText }, { role: 'assistant', content: assistantText });
+    // Said to "ollama:", or answered by Ollama with that still in view: it
+    // must not go along with a later question to the cloud.
+    const kept = context?.keepLocal || (context?.reader === 'ollama' && history.some((item) => item.keptFrom));
+    const tag = kept ? { keptFrom: 'cloud' } : {};
+    history.push({ role: 'user', content: userText, ...tag }, { role: 'assistant', content: assistantText, ...tag });
     while (history.length > 12) history.shift();
+  }
+
+  // The part of the conversation this brain may see.
+  #historyFor(context) {
+    return this.#history(context.project).filter((item) => maySee(item, context.reader)).map(({ role, content }) => ({ role, content }));
   }
 
   resetSession(project) {
@@ -78,7 +93,8 @@ class AIService {
   // the brain may search, but it may not guess which file to read.
   #registryFor(context, text = '') {
     if (context.untrustedContent === true) return [];
-    const registry = onlyPickedFiles(this.registry, text);
+    const asker = { reader: context.reader, keepLocal: context.keepLocal === true };
+    const registry = onlyPickedFiles((this.registry || []).map((tool) => ({ ...tool, execute: (args) => tool.execute(args, asker) })), text);
     if (context.unattended === true) return registry.filter((tool) => tool.unattendedSafe === true);
     return registry;
   }
@@ -106,11 +122,13 @@ class AIService {
   }
 
   prompt(settings, context = {}) {
-    const memories = (context.memories || []).map((item) => `- ${item.text}`).join('\n') || '- None';
-    const tasks = (context.tasks || []).map((item) => `- ${item.title} [${item.project}]`).join('\n') || '- None';
+    const seen = (items) => (items || []).filter((item) => maySee(item, context.reader));
+    const memories = seen(context.memories).map((item) => `- ${item.text}`).join('\n') || '- None';
+    const tasks = seen(context.tasks).map((item) => `- ${item.title} [${item.project}]`).join('\n') || '- None';
     return [
       `You are ${settings.assistantName || 'JARVIS'}, ${settings.profileName || 'the user'}'s private desktop assistant, running locally on his PC.`,
       settings.personality,
+      context.model ? `The AI model answering right now is ${context.model}, running on this PC through Ollama. If asked which model you are, say exactly that.` : '',
       context.project && context.project !== 'general' ? `He is currently working on the ${context.project} project.` : '',
       'How to think and answer:',
       '- Lead with the answer or outcome in your first sentence. Supporting detail comes after, and only if it changes what he would do next.',
@@ -121,6 +139,7 @@ class AIService {
       '- Today\'s date (from your tools) is not your knowledge cutoff. Your training data ends earlier, and you do not know exactly when. If asked, say that, and say recent events may be missing.',
       '- Never claim a computer action happened unless a tool result in this conversation confirms it. Report failures as failures, not maybes.',
       '- Prefer checking over guessing: use your tools to look at the real task list, notes, or files before describing them.',
+      '- Files: name a file or folder only if a tool returned it to you in this conversation. Use list_folder to see what is in a folder and search_files to find a file by name. If a tool returned nothing, say you found nothing.',
       '- Do what the request implies without asking permission for reversible steps. Ask a question only when genuinely blocked on a choice only he can make.',
       '- File work he asks for happens directly: moving, copying, renaming and organizing inside his approved folders need no confirmation. You hold no file-mutation tools yourself, though — for phrasings that need one, tell him the exact command to say, like "move <file> to <folder>" or "delete <file>", and JARVIS carries it out.',
       '- "Delete" means the Windows Recycle Bin, and JARVIS refuses it when the bin cannot hold the item. Permanently erasing files is not something you can do. Sending, buying, and power controls remain outside your tools.',
@@ -208,7 +227,7 @@ class AIService {
           system: context.systemOverride || this.prompt(settings, context),
           messages: context.systemOverride
             ? [{ role: 'user', content: text }]
-            : [...this.#history(context.project), { role: 'user', content: text }]
+            : [...this.#historyFor(context), { role: 'user', content: text }]
         }),
         signal: controller.signal
       });
@@ -229,6 +248,7 @@ class AIService {
   }
 
   async localReply(text, context = {}) {
+    context = { ...context, reader: 'ollama' };
     const settings = this.config.getSettings();
     const baseUrl = 'http://127.0.0.1:11434';
     const controller = new AbortController();
@@ -240,16 +260,13 @@ class AIService {
       if (!tagsResponse.ok) throw new Error(`Ollama connection returned ${tagsResponse.status}.`);
       const tags = await tagsResponse.json();
       const installed = tags.models || [];
-      const requested = settings.ollamaModel || 'qwen3:8b';
-      const selected = installed.find((item) => String(item.name || item.model) === requested)
-        || installed.find((item) => !/embed/i.test(String(item.name || item.model || '')))
-        || installed[0];
-      if (!selected) throw new Error('Ollama is running, but it has no model installed.');
-      const model = String(selected.name || selected.model);
+      const picked = pickModel(installed, settings.ollamaModel || 'qwen3:8b');
+      if (!picked) throw new Error('Ollama is running, but it has no model installed.');
+      const model = picked.name;
       const grounded = Boolean(context.systemOverride);
       const messages = [
         { role: 'system', content: context.systemOverride || this.prompt(settings, context) },
-        ...(grounded ? [] : this.#history(context.project)),
+        ...(grounded ? [] : this.#historyFor(context)),
         { role: 'user', content: text }
       ];
       const onChunk = typeof context.onChunk === 'function' ? context.onChunk : null;
@@ -363,7 +380,7 @@ class AIService {
       }
     } else {
       try { result = await this.localReply(question, groundedContext); }
-      catch (error) { return { ok: false, source: 'local-core', text: `Could not answer from your documents. ${error.message}` }; }
+      catch (error) { return { ok: false, source: 'local-core', text: `Could not answer from your documents. ${explainOllamaError(error)}` }; }
     }
     return { ...result, sources: passages.map((p, i) => ({ n: i + 1, name: p.name, path: p.path, page: p.page, section: p.section })) };
   }
@@ -473,13 +490,22 @@ class AIService {
     const settings = this.config.getSettings();
     return [
       { role: 'system', content: context.systemOverride || this.prompt(settings, context) },
-      ...(context.systemOverride ? [] : this.#history(context.project)),
+      ...(context.systemOverride ? [] : this.#historyFor(context)),
       { role: 'user', content: String(text) }
     ];
   }
 
+  // Names only files the tools really returned (file-claims.js). A document
+  // being summarized may mention any file it likes: its text is right there.
+  #checked(answer, text, messages, usedTools, context) {
+    if (context.untrustedContent === true) return answer;
+    return checkedAnswer({ answer, userText: text, messages, usedTools });
+  }
+
   async #ollamaAgent(text, context) {
+    context = { ...context, reader: 'ollama' };
     const settings = this.config.getSettings();
+    let model = '';
     const baseUrl = 'http://127.0.0.1:11434';
     const controller = new AbortController();
     this.activeController = controller;
@@ -490,18 +516,26 @@ class AIService {
       if (!tagsResponse.ok) throw new Error(`Ollama connection returned ${tagsResponse.status}.`);
       const tags = await tagsResponse.json();
       const installed = tags.models || [];
-      const requested = settings.ollamaModel || 'qwen3:8b';
-      const selected = installed.find((item) => String(item.name || item.model) === requested)
-        || installed.find((item) => !/embed/i.test(String(item.name || item.model || '')))
-        || installed[0];
-      if (!selected) throw new Error('Ollama is running, but it has no model installed.');
-      const model = String(selected.name || selected.model);
-      const adapter = { chat: (messages, specs, opts) => this.#ollamaChat(model, messages, specs, opts, controller, context) };
-      const messages = this.#initialMessages(text, context);
-      const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
-      if (!answer) throw new Error('The local model returned no text.');
+      const picked = pickModel(installed, settings.ollamaModel || 'qwen3:8b');
+      if (!picked) throw new Error('Ollama is running, but it has no model installed.');
+      model = picked.name;
+      // An answer about files is checked before it is shown, so it isn't
+      // streamed: a made-up name must not flash past on the screen either.
+      const unchecked = { ...context, onChunk: undefined };
+      const held = (sent) => !context.untrustedContent && (aboutFiles(text) || sent.some((m) => m.role === 'tool' && isFileTool(m.name)));
+      const adapter = { chat: (sent, specs, opts) => this.#ollamaChat(model, sent, specs, opts, controller, held(sent) ? unchecked : context) };
+      const messages = this.#initialMessages(text, { ...context, model });
+      const { text: raw, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
+      if (!raw) throw Object.assign(new Error('The local model returned no text.'), { empty: true });
+      const answer = this.#checked(raw, text, messages, usedTools, context);
       if (!context.systemOverride) this.#remember(context, text, answer);
-      return { ok: true, source: 'ollama', text: answer, usedTools };
+      this.onLocalBrain({ ok: true, model });
+      return { ok: true, source: 'ollama', text: answer, usedTools, model };
+    } catch (error) {
+      // One blank answer doesn't mean the brain is broken.
+      if (!this.cancelledByUser && !error.empty) this.onLocalBrain({ ok: false, model, error });
+      error.model = model;
+      throw error;
     } finally { clearTimeout(timeout); }
   }
 
@@ -522,6 +556,8 @@ class AIService {
     if (!response.ok) {
       let detail = '';
       try { detail = (await response.json())?.error; } catch {}
+      // Some models can talk but not use tools. Talking is better than nothing.
+      if (specs?.length && /does not support tools/i.test(detail || '')) return this.#ollamaChat(model, messages, [], opts, controller, context);
       throw new Error(detail || `Local model returned ${response.status}.`);
     }
     const streaming = Boolean(opts && opts.stream && typeof context.onChunk === 'function');
@@ -561,8 +597,9 @@ class AIService {
     const session = new OpenAIResponsesSession();
     const adapter = { chat: (messages, specs) => this.#openaiChat(settings, apiKey, session, messages, specs, context) };
     const messages = this.#initialMessages(text, context);
-    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
-    if (!answer) throw new Error('OpenAI returned no text.');
+    const { text: raw, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
+    if (!raw) throw new Error('OpenAI returned no text.');
+    const answer = this.#checked(raw, text, messages, usedTools, context);
     if (!context.systemOverride) this.#remember(context, text, answer);
     return { ok: true, source: 'openai', text: answer, usedTools };
   }
@@ -591,8 +628,9 @@ class AIService {
     if (!apiKey) throw new Error('Claude Cloud Brain needs an API key in Settings.');
     const adapter = { chat: (messages, specs) => this.#anthropicChat(settings, apiKey, messages, specs, context) };
     const messages = this.#initialMessages(text, context);
-    const { text: answer, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
-    if (!answer) throw new Error('Claude returned no text.');
+    const { text: raw, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
+    if (!raw) throw new Error('Claude returned no text.');
+    const answer = this.#checked(raw, text, messages, usedTools, context);
     if (!context.systemOverride) this.#remember(context, text, answer);
     return { ok: true, source: 'anthropic', text: answer, usedTools };
   }
@@ -637,6 +675,7 @@ class AIService {
     const settings = this.config.getSettings();
     // forceMode lets the night shift pin a job to the free local model no
     // matter what aiMode says — cloud never runs unattended by accident.
+    // "ollama: ..." and "cloud: ..." (src/brain-words.js) pin it the same way.
     const mode = context.forceMode || settings.aiMode || 'local';
     const cloudAgent = async () => {
       const provider = this.cloudProvider();
@@ -657,14 +696,14 @@ class AIService {
           const local = await this.#ollamaAgent(text, context);
           return { ...local, detail: `Cloud unavailable; used Ollama. ${cloudError.message}` };
         } catch (localError) {
-          return { ok: false, source: 'local-core', text: 'Neither Cloud Brain nor Ollama could respond.', detail: `${cloudError.message} / ${localError.message}` };
+          return { ok: false, source: 'ollama', text: 'Neither Cloud Brain nor Ollama could respond.', detail: `${cloudError.message} / ${localError.message}` };
         }
       }
     }
     try { return await this.#ollamaAgent(text, context); }
     catch (error) {
-      if (this.cancelledByUser) return { ok: true, source: 'local-core', text: 'Stopped.', cancelled: true };
-      return { ok: false, source: 'local-core', text: `I could not reach the local Ollama model. ${error.name === 'AbortError' ? 'The request timed out.' : error.message}`, detail: error.message };
+      if (this.cancelledByUser) return { ok: true, source: 'ollama', text: 'Stopped.', cancelled: true };
+      return { ok: false, source: 'ollama', text: explainOllamaError(error, error.model), detail: error.message };
     }
   }
 }
