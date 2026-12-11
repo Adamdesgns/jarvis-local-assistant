@@ -109,6 +109,11 @@ def _sensitivity() -> float:
     return min(0.95, max(0.1, value))
 
 
+# Exit code for "--prepare" when the models downloaded but could not turn a
+# sample into text. setup-local-voice.ps1 matches it; keep the two in step.
+SPEECH_CHECK_FAILED = 3
+
+
 def check_transcription(model) -> None:
     """Transcribe a second of silence from a file, the way a command arrives.
 
@@ -147,7 +152,13 @@ def prepare_models() -> None:
     emit("status", message=f"Downloading wake speech model: {wake_model}")
     model = WhisperModel(wake_model, device="cpu", compute_type="int8")
     emit("status", message="Checking that speech works")
-    check_transcription(model)
+    try:
+        check_transcription(model)
+    except Exception as error:  # noqa: BLE001 - any failure here means the same thing
+        # The models are already on disk, so this is not the internet. Its own
+        # exit code lets setup-local-voice.ps1 say what really went wrong.
+        emit("error", message=f"Speech check failed: {error}")
+        sys.exit(SPEECH_CHECK_FAILED)
     emit("ready", wakeReady=True, message="Local voice models are installed")
 
 

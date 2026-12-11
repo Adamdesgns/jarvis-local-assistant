@@ -122,6 +122,32 @@ test('finishing never closes a task that shares no real word', () => withStores(
   assert.equal(tasks.find('calling the bank').title, 'Call the bank');
 }));
 
+// Review, 2026-12-09: a one-letter word counted as the start of any word, so
+// "forget about the boat" deleted "Plan B for the shop" for good, and
+// "finish the boat" closed a "Plan B" task.
+test('a one- or two-letter word only matches itself, never as the start of another', () => withStores((memory, tasks) => {
+  memory.add('Plan B for the shop');
+  memory.add('C drive is full');
+  assert.equal(memory.forget('forget about the boat'), null);
+  assert.equal(memory.forget('the car keys'), null);
+  assert.equal(memory.list().length, 2);
+  tasks.add({ title: 'Plan B' });
+  assert.equal(tasks.find('the boat'), null);
+  assert.equal(tasks.find('plan b').title, 'Plan B');
+  assert.equal(memory.forget('plan b').text, 'Plan B for the shop');
+}));
+
+// Review, 2026-12-09: forget deletes for good, so a word that only STARTS
+// another is not enough on its own: "forget the car" must not delete
+// "Card for mom". One exact key word in common is required.
+test('forget needs at least one exact key word, not only a shared start', () => withStores((memory) => {
+  memory.add('Card for mom');
+  memory.add('call mom about sunday');
+  assert.equal(memory.forget('the car'), null);
+  assert.equal(memory.list().length, 2);
+  assert.equal(memory.forget('what I said about calling mom').text, 'call mom about sunday');
+}));
+
 test('the brain is told the clock is not its knowledge cutoff', () => {
   const { AIService } = require('../core/ai-service');
   const prompt = AIService.prototype.prompt.call({}, { assistantName: 'JARVIS' }, {});

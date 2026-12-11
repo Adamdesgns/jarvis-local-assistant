@@ -122,10 +122,13 @@ function setCoreState(coreState, kicker) {
   window.jarvis.setUIState(coreState, kicker || labels[coreState]);
 }
 
-function setResponse(message) {
+function setResponse(message, { terminal: toTerminal = true } = {}) {
   $('jarvis-response').textContent = message;
   window.JarvisCommandCenter?.setResponse?.(message);
   showOrbReply(message);
+  // A streamed reply calls this once per chunk with the text so far; the
+  // console gets the finished reply once, when submitCommand returns it.
+  if (!toTerminal) return;
   // Everything JARVIS says also scrolls past in the console. Lines that start
   // with "› " are the echo of what you just asked, not his answer.
   const text = String(message || '');
@@ -1411,9 +1414,11 @@ function renderVoiceStatus(status) {
   state.voiceStatus = status || {};
   const installed = Boolean(status?.installed);
   const running = Boolean(status?.running);
-  const wake = Boolean(status?.wakeReady);
+  const setupFailed = Boolean(status?.setupFailed);
+  // A failed setup never shows green, even if the old engine came back up.
+  const wake = Boolean(status?.wakeReady) && !setupFailed;
   $('voice-dot').style.background = wake ? '#61efb2' : running ? '#ffb21f' : '#ff665c';
-  $('voice-status').textContent = wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
+  $('voice-status').textContent = setupFailed ? 'VOICE SETUP FAILED · SEE SETTINGS' : wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
   $('local-voice-light').style.background = wake ? '#61efb2' : installed ? '#ffb21f' : '#ff665c';
   $('local-voice-title').textContent = wake ? `${wakePhrase()} IS ACTIVE` : installed ? 'LOCAL VOICE INSTALLED' : 'LOCAL VOICE NOT INSTALLED';
   $('local-voice-detail').textContent = status?.message || 'No API key or credits required.';
@@ -2879,12 +2884,12 @@ function bindEvents() {
   });
   window.jarvis.onAIStream(({ piece }) => {
     state.streamBuffer = (state.streamBuffer || '') + piece;
-    setResponse(state.streamBuffer);
+    setResponse(state.streamBuffer, { terminal: false });
     setCoreState('speaking', 'LOCAL MODEL RESPONDING');
   });
   window.jarvis.onAIStreamReset(() => {
     state.streamBuffer = '';
-    setResponse('Working with local tools…');
+    setResponse('Working with local tools…', { terminal: false });
   });
   window.jarvis.onVoiceSetupProgress(({ line }) => {
     $('diag-repair').disabled = true;

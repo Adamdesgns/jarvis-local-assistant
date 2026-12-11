@@ -1615,9 +1615,11 @@ app.whenReady().then(async () => {
   // Slice 1 of JARVIS's "hands": reads the screen, clicks nothing. Shows the
   // same "viewing your screen" indicator the cloud-vision feature uses, since a
   // read is a privacy event even though it changes nothing on the PC. The
-  // helper lives in scripts/ (kept out of the asar so it runs from disk).
+  // helper lives in scripts/, unpacked from the asar by asarUnpack, so it
+  // must be reached through packagedScript(): PowerShell cannot open a file
+  // inside app.asar, and __dirname points inside it in an installed copy.
   screenReader = new ScreenReader({
-    scriptPath: path.join(__dirname, 'scripts', 'read-screen.ps1'),
+    scriptPath: packagedScript('read-screen.ps1'),
     log,
     onViewing: (active) => sendEverywhere('screen:viewing', { active })
   });
@@ -1626,7 +1628,7 @@ app.whenReady().then(async () => {
   // its own commit — until then no plan can reach run(). Every stop path is
   // live already.
   hands = new ScreenHands({
-    driverFactory: () => new ScreenDriver({ scriptPath: path.join(__dirname, 'scripts', 'drive-screen.ps1'), log }),
+    driverFactory: () => new ScreenDriver({ scriptPath: packagedScript('drive-screen.ps1'), log }),
     getSettings: licensedSettings,
     log,
     onEvent: (payload) => sendEverywhere('screen:drive', payload),

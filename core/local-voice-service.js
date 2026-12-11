@@ -50,6 +50,7 @@ class LocalVoiceService {
     this.buffer = '';
     this.settingUp = false;
     this.setupError = '';
+    this.diagnoseChild = null;
     this.status = { installed: false, running: false, wakeReady: false, message: 'Local voice not installed' };
   }
 
@@ -65,24 +66,28 @@ class LocalVoiceService {
       installed: fs.existsSync(this.pythonPath()),
       // Why setup failed outranks whatever the engine says when it comes back;
       // otherwise the reason is on screen for a second and gone.
-      message: this.setupError || this.status.message
+      message: this.setupError || this.status.message,
+      // The engine restarts after a failed setup and may still report wake
+      // ready from the old files; the lights must not turn green over a
+      // failure message.
+      setupFailed: Boolean(this.setupError)
     };
   }
 
-  // A running engine locks the very files setup replaces. This resolves once it
-  // has let go of them, and nothing can start it again until endSetup().
+  // A running engine locks the very files setup replaces, and so does a Voice
+  // Diagnostics check started just before setup. This resolves once both have
+  // let go (or after 3 s), and nothing can start either again until endSetup().
   async beginSetup() {
     this.settingUp = true;
     this.setupError = '';
-    const child = this.process;
-    if (!child) return;
+    const holding = [this.process, this.diagnoseChild].filter(Boolean);
+    if (!holding.length) return;
     let giveUp;
-    const gone = new Promise((resolve) => {
-      child.once('exit', resolve);
-      giveUp = setTimeout(resolve, 3000);
-    });
+    const gone = Promise.all(holding.map((child) => new Promise((resolve) => child.once('exit', resolve))));
+    const enough = new Promise((resolve) => { giveUp = setTimeout(resolve, 3000); });
     this.stop();
-    await gone;
+    try { this.diagnoseChild?.kill(); } catch {}
+    await Promise.race([gone, enough]);
     clearTimeout(giveUp);
   }
 
@@ -219,6 +224,9 @@ class LocalVoiceService {
       checks: {}
     };
     if (!base.installed) return base;
+    // Starting python.exe from the environment setup is rebuilding would lock
+    // the very files the installer is replacing.
+    if (this.settingUp) return { ...base, statusMessage: 'Local voice is being set up. Run the check again when it finishes.' };
 
     const settings = this.config.getSettings();
     return new Promise((resolve) => {
@@ -235,8 +243,10 @@ class LocalVoiceService {
       const finish = (extra) => {
         if (settled) return;
         settled = true;
+        if (this.diagnoseChild === child) this.diagnoseChild = null;
         resolve({ ...base, ...extra });
       };
+      this.diagnoseChild = child;
       const timeout = setTimeout(() => { child.kill(); finish({ statusMessage: 'The diagnostic check timed out.' }); }, 25000);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => { output += chunk; });

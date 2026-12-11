@@ -67,7 +67,7 @@ Without this, JARVIS still handles tasks, reminders, notes and files. Local chat
 1. Download and install **[Ollama for Windows](https://ollama.com/download/windows)** (just click Next until it's done).
 2. Back in JARVIS, open **Settings** (⚙) and click the **BRAINS** tab.
 3. Click **CONNECT / REPAIR OLLAMA**. If it already says **OLLAMA CONNECTED**, you're done.
-4. JARVIS downloads its chat model (about 5 GB). Leave it running until it says **"connected and ready."**
+4. JARVIS downloads its chat model (about 5 GB). The button shows **DOWNLOADING LOCAL BRAIN** and a percentage while it works. Leave it running until the button reads **OLLAMA CONNECTED** and the status at the top of the tab reads **LOCAL BRAIN ONLINE** with a green light.
 
 ---
 
