@@ -33,6 +33,8 @@
 - A note or task saved with "local:" is never shown to an AI, not even later.
 
 ### Also fixed
+- Camera live views work again. The 0.20.6 installer left out the streaming
+  program they need, so they said to reinstall.
 - Reading and driving the screen works in the installed app.
 - "Forget" needs one exact word, so it can't delete the wrong note.
 - If voice setup fails, JARVIS says so instead of looking ready.

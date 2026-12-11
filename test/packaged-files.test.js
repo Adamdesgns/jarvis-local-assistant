@@ -60,3 +60,16 @@ test('every script main.js hands to an outside program exists outside the asar i
   const missing = names.filter((name) => !fs.existsSync(path.join(unpacked, 'app.asar.unpacked', 'scripts', name)));
   assert.deepEqual(missing, [], 'these would fail in an installed copy');
 });
+
+// go2rtc.exe is not in git, and electron-builder says nothing when a file it
+// was told to ship is not there. 0.20.6 was built from a fresh checkout and
+// went out without it: every camera's live view failed.
+test('the camera streaming helper is in the build, and is the pinned one', {
+  skip: !fs.existsSync(path.join(unpacked, 'app.asar')) && 'no dist/win-unpacked build here (run electron-builder --win --dir)'
+}, () => {
+  const helper = path.join(unpacked, 'go2rtc', 'go2rtc.exe');
+  assert.ok(fs.existsSync(helper), 'run scripts/get-go2rtc.ps1, then build again');
+  const pinned = fs.readFileSync(path.join(root, 'resources', 'go2rtc', 'go2rtc.exe.sha256'), 'utf8').trim().toLowerCase();
+  const hash = require('node:crypto').createHash('sha256').update(fs.readFileSync(helper)).digest('hex');
+  assert.equal(hash, pinned);
+});
