@@ -122,9 +122,9 @@ class AIService {
   }
 
   prompt(settings, context = {}) {
-    const seen = (items) => (items || []).filter((item) => maySee(item, context.reader));
-    const memories = seen(context.memories).map((item) => `- ${item.text}`).join('\n') || '- None';
-    const tasks = seen(context.tasks).map((item) => `- ${item.title} [${item.project}]`).join('\n') || '- None';
+    const seen = (items, most) => (items || []).filter((item) => maySee(item, context.reader)).slice(0, most);
+    const memories = seen(context.memories, 4).map((item) => `- ${item.text}`).join('\n') || '- None';
+    const tasks = seen(context.tasks, 10).map((item) => `- ${item.title} [${item.project}]`).join('\n') || '- None';
     return [
       `You are ${settings.assistantName || 'JARVIS'}, ${settings.profileName || 'the user'}'s private desktop assistant, running locally on his PC.`,
       settings.personality,

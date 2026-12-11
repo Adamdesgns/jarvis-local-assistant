@@ -140,6 +140,8 @@ class NightShiftService {
     let jobUsd = 0;
     if (!cloudAllowed) {
       context.forceMode = 'local';
+      // Said to "ollama:", so the cloud must not hear about it later either.
+      if (named.brain === 'ollama') context.keepLocal = true;
     } else {
       context.onUsage = ({ inputTokens, outputTokens } = {}) => {
         jobUsd += ((Number(inputTokens) || 0) * USD_PER_MTOKEN.input + (Number(outputTokens) || 0) * USD_PER_MTOKEN.output) / 1e6;

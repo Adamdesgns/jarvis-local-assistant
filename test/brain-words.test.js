@@ -106,7 +106,7 @@ test('the activity list says who really answered', () => {
 
 test('"local: look at my screen" cannot slip out to the cloud', () => {
   const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer.js'), 'utf8');
-  assert.match(renderer, /if \(!directed\.brain && looksLikeScreenView\(text\)\)/);
+  assert.match(renderer, /if \(directed\.brain !== 'local' && looksLikeScreenView\(text\)\)/);
   assert.match(renderer, /BrainWords\.parse\(text, state\.settings\?\.assistantName\)/);
   const page = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
   assert.ok(page.indexOf('brain-words.js') < page.indexOf('src="renderer.js"'));

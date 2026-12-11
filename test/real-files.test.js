@@ -385,3 +385,11 @@ test('a file behind a link is not read', async (t) => {
   fs.symlinkSync(outside, path.join(d.real, 'link'), 'junction');
   await assert.rejects(d.documents.readDocument(path.join(d.real, 'link', 'secret.txt')), /outside your approved folders/);
 });
+
+for (const [real, made] of [['notes.docx', 'notes.doc'], ['archive.tar.gz', 'archive.tar'], ['page.html', 'page.htm']]) {
+  test(`${real} is no proof of ${made}`, () => assert.equal(check('find it', `I found ${made}.`, { tools: ['search_files'], extra: [found(real)] }), UNSURE));
+}
+test('a real name at the end of a sentence still counts', () => {
+  const how = { tools: ['search_files'], extra: [found('notes.docx')] };
+  assert.equal(check('find it', 'I found notes.docx.', how), 'I found notes.docx.');
+});

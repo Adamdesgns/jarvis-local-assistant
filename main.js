@@ -1113,7 +1113,7 @@ function setupIpc() {
   ipcMain.handle('screen:describe', async (_event, question) => {
     // The window checks this first; a screenshot is worth checking twice.
     if (parseBrainWord(question, config.getSettings().assistantName).brain) {
-      return { ok: false, message: 'Looking at your screen uses the Cloud Brain, so I left it alone.' };
+      return { ok: false, message: 'To have me look at your screen, ask without “local:”, “ollama:” or “cloud:” at the start.' };
     }
     if (!isPro(currentLicenseState())) {
       return { ok: false, message: 'Looking at your screen is a JARVIS Pro feature. Open Settings → PRO to unlock it.' };

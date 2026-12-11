@@ -70,15 +70,16 @@ function evidenceFrom(messages) {
     if (message.role === 'tool' && parsed(message)?.ok === false) return '';
     // A reply that called tools is the model's plan, not a fact.
     if (message.role === 'assistant' && Array.isArray(message.toolCalls)) return '';
-    // Tool results are JSON: a new line in a file arrives as \\n.
+    // Tool results are JSON: a new line in a file arrives as \n.
     return String(message.content || '').replace(/\\[nrt]/g, ' ');
   }).join('\n').toLowerCase();
 }
 
-// "data.jpg" is no proof of "a.jpg".
+// "data.jpg" is no proof of "a.jpg", nor "notes.docx" of "notes.doc".
 function backedUp(name, evidence) {
   for (let at = evidence.indexOf(name); at >= 0; at = evidence.indexOf(name, at + 1)) {
-    if (at === 0 || !/[\p{L}\p{N}_]/u.test(evidence[at - 1])) return true;
+    const starts = at === 0 || !/[\p{L}\p{N}_]/u.test(evidence[at - 1]);
+    if (starts && !/^\.?[\p{L}\p{N}_]/u.test(evidence.slice(at + name.length, at + name.length + 3))) return true;
   }
   return false;
 }

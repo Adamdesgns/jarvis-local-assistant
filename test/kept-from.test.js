@@ -106,3 +106,29 @@ test('what "ollama:" saved never reaches the cloud', async (t) => {
   await d.router.handle('tell me about my balance');
   assert.doesNotMatch(d.sent.cloud.join(''), /4242/);
 });
+
+test('a pile of kept notes does not push out the ones the cloud may see', async (t) => {
+  const d = desk(t, 'cloud');
+  d.memory.add('the birthday gift is a TRAIN');
+  d.tasks.add({ title: 'find WRAPPING paper' });
+  for (let i = 0; i < 12; i += 1) { d.memory.add(`birthday gift secret ${i}`, 'general', 'cloud'); d.tasks.add({ title: `secret ${i}`, keptFrom: 'cloud' }); }
+  await d.router.handle('tell me a joke about a birthday gift');
+  assert.match(d.sent.cloud[0], /TRAIN/);
+  assert.match(d.sent.cloud[0], /WRAPPING/);
+  assert.doesNotMatch(d.sent.cloud[0], /secret/);
+});
+
+test('a night job marked "ollama:" stays out of later cloud questions', async (t) => {
+  const { NightShiftService } = require('../core/night-shift');
+  const d = desk(t, 'cloud');
+  const night = new NightShiftService({
+    userDataPath: d.dir, documents: { createTextFileAt: async () => ({ path: 'x.md' }) },
+    config: { getSettings: () => ({ ...d.settings, nightShiftEnabled: true, nightShiftFolder: d.dir, nightShiftCloudBudget: 5 }) },
+    ai: d.router.ai
+  });
+  await night.runJob({ name: 'x', action: { prompt: 'ollama: draft about 4242', cloud: true } }, { late: true });
+  assert.equal(d.sent.cloud.length, 0);
+  assert.match(d.sent.ollama[0], /4242/);
+  await d.router.handle('tell me a joke');
+  assert.doesNotMatch(d.sent.cloud[0], /4242/);
+});

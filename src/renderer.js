@@ -1778,9 +1778,10 @@ async function executeCommand(command) {
   if (!text) return;
   $('command-input').value = '';
   // Screen vision is captured in the main process, never through the router.
-  // Not when the request says who may answer: that path can use the cloud.
+  // "local:" goes to the router, which refuses. "ollama:" and "cloud:" are
+  // turned away there: they would describe a screen they were never shown.
   const directed = window.BrainWords.parse(text, state.settings?.assistantName);
-  if (!directed.brain && looksLikeScreenView(text)) { setResponse(`› ${text}`); return describeScreen(text); }
+  if (directed.brain !== 'local' && looksLikeScreenView(text)) { setResponse(`› ${text}`); return describeScreen(text); }
   state.streamBuffer = '';
   // A new request leaves an unanswered list behind: nothing from it is read.
   if (state.pick) closeFileExplorer({ silent: true });
