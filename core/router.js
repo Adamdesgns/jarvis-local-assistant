@@ -129,6 +129,11 @@ function asksForDate(text, assistantName) {
   return /^(?:(?:whats |what is )?(?:the |todays )(?:current )?date(?: today)?|(?:whats|what is) date|what (?:day|date)(?: of the week)? (?:is it|it is|is)(?: today)?|(?:whats|what is) today)$/.test(asked);
 }
 
+// What "ollama:" and "cloud:" mean for the brain.
+const FORCE = { ollama: 'local', cloud: 'cloud' };
+// The requests the document reader takes.
+const READS_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:the\s+)?(.+)/i;
+
 class CommandRouter {
   constructor({ config, tools, documents, ai, memory, tasks, log, cameras, claude, screen, hands, defense }) {
     this.config = config;
@@ -264,13 +269,18 @@ class CommandRouter {
     return stream.brain === 'local' ? NO_BRAIN : this.ai;
   }
 
+  // "cloud:" when Brain Mode says Local: the answer, instead of asking.
+  #cloudRefused(stream = {}) {
+    if (stream.brain !== 'cloud' || (this.config.getSettings().aiMode || 'local') !== 'local') return null;
+    return this.#result('Brain Mode is set to Local in Settings, so nothing goes to the cloud. Change it under Brains if you want to use “cloud:”.', 'local-core', { success: false });
+  }
+
   // Anything Local Core has no answer for goes to the brain.
   async #askBrain(text, project, stream = {}) {
     const mode = this.config.getSettings().aiMode || 'local';
-    if (stream.brain === 'cloud' && mode === 'local') {
-      return this.#result('Brain Mode is set to Local in Settings, so nothing goes to the cloud. Change it under Brains if you want to use “cloud:”.', 'local-core', { success: false });
-    }
-    const forceMode = { ollama: 'local', cloud: 'cloud' }[stream.brain];
+    const refused = this.#cloudRefused(stream);
+    if (refused) return refused;
+    const forceMode = FORCE[stream.brain];
     const usesCloud = (forceMode || mode) !== 'local' && this.ai.hasCloudKey?.() !== false;
     if (stream.brain !== 'local') stream.onBrain?.(usesCloud ? 'cloud' : 'ollama');
     // Notes and tasks saved with "local:" stay out (core/kept-from.js). The
@@ -348,7 +358,9 @@ class CommandRouter {
       });
     }
 
-    if (brain === 'ollama' || brain === 'cloud') {
+    // Reading a file goes the safe way below, whoever reads it: its text could
+    // carry orders, so it is read with no tools and not remembered.
+    if ((brain === 'ollama' || brain === 'cloud') && !READS_FILE.test(text)) {
       const sent = await this.#askBrain(text, project, stream);
       this.#log(asked, sent);
       return sent;
@@ -776,6 +788,8 @@ class CommandRouter {
     // Summarizing takes an AI, so "local:" stops here. Offering a list would
     // lose track of that word by the time a file is clicked.
     if (stream.brain === 'local') return this.#result(KEPT_LOCAL, 'local-core', { success: false });
+    const refused = this.#cloudRefused(stream);
+    if (refused) return refused;
     if (!matches.length) {
       // files: [] lets the window put its search display away.
       return this.#result(`I couldn't find a readable document matching “${query}.”`, 'documents', { files: [], query, spoken: true });
@@ -790,7 +804,8 @@ class CommandRouter {
       return this.#result(`${found}. I only read a file you pick: choose it at the desk, or ask again with its full name.`, 'documents', { success: false });
     }
     const files = matches.slice(0, 30);
-    this.offer = { id: crypto.randomUUID(), files };
+    // The brain that was asked reads whichever is clicked.
+    this.offer = { id: crypto.randomUUID(), files, brain: stream.brain };
     return this.#result(`${found}. Which one should I read?`, 'documents', { files, query, needsChoice: true, pick: { id: this.offer.id }, spoken: true });
   }
 
@@ -801,7 +816,7 @@ class CommandRouter {
       // untrustedContent: the document's text rides in this prompt, so the
       // brain gets zero tools and the exchange stays out of history — a
       // planted file must never reach remember_note (TRAP audit, 41a).
-      const summary = await this.#brain(stream).reply(`Summarize this document clearly. Start with what it is, then list the important points and any actions or deadlines.\n\nDOCUMENT: ${document.name}\n\n${document.text}`, { unattended: stream.unattended === true, untrustedContent: true });
+      const summary = await this.#brain(stream).reply(`Summarize this document clearly. Start with what it is, then list the important points and any actions or deadlines.\n\nDOCUMENT: ${document.name}\n\n${document.text}`, { unattended: stream.unattended === true, untrustedContent: true, ...(FORCE[stream.brain] ? { forceMode: FORCE[stream.brain] } : {}) });
       if (stream.stopped?.()) return this.#result('Okay.', 'documents', { read: true });
       return this.#result(summary.text, summary.source, { read: true, document: item, success: summary.ok, detail: document.truncated ? 'The document was long, so JARVIS summarized the first section.' : '' });
     } catch (error) {
@@ -814,11 +829,12 @@ class CommandRouter {
     const item = this.offer && this.offer.id === offerId
       ? this.offer.files.find((file) => file.path === filePath)
       : null;
+    const brain = this.offer?.brain;
     this.offer = null;
     if (!item) return this.#result('That list has expired. Ask me again and pick a file.', 'documents', { success: false });
     // Stop or Escape while it is being read drops the file.
     const before = this.dismissals;
-    const result = await this.#readFile(item, { ...stream, stopped: () => this.dismissals !== before });
+    const result = await this.#readFile(item, { ...stream, ...(brain ? { brain } : {}), stopped: () => this.dismissals !== before });
     this.#log(`Read ${item.name}`, result);
     return result;
   }
