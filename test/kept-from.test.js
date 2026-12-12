@@ -205,3 +205,18 @@ test('"cloud: read my screen" goes to the cloud, not to Local Core', async (t) =
   await d.router.handle('cloud: read my screen');
   assert.equal(d.sent.cloud.length, 1);
 });
+
+for (const said of ['cloud: summarize taxes.txt in my downloads folder', 'cloud: read screen.txt', 'cloud: review the taxes.txt in the folder']) {
+  test(`"${said}" is still read the safe way`, async (t) => {
+    const d = desk(t, 'cloud');
+    d.router.tools.searchFiles = async () => [{ name: 'taxes.txt', path: path.join(d.dir, 'taxes.txt'), type: 'file' }, { name: 'screen.txt', path: path.join(d.dir, 'screen.txt'), type: 'file' }];
+    d.router.documents = { supports: () => true, readDocument: async (p) => ({ name: path.basename(p), text: 'quarterly 4242' }) };
+    const result = await d.router.handle(said);
+    // The safe reader either reads it or asks which file; never a tooled brain.
+    if (result.pick) assert.equal(d.sent.cloud.length, 0);
+    else {
+      assert.equal(d.sent.cloud.length, 1, result.response);
+      assert.equal(JSON.parse(d.sent.cloud[0]).tools, undefined, 'read by the safe reader');
+    }
+  });
+}

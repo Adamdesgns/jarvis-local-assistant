@@ -133,7 +133,8 @@ function asksForDate(text, assistantName) {
 const FORCE = { ollama: 'local', cloud: 'cloud' };
 // The requests the document reader takes.
 const READS_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:the\s+)?(.+)/i;
-const NOT_A_FILE = /\b(?:screen|folder|director(?:y|ies))\b/i;
+// "read my screen", "read my Downloads folder": no file in that.
+const NOT_A_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:(?:the|my)\s+)?(?:screen|(?:[\w-]+\s+)?(?:folder|directory))[\s?.!]*$/i;
 
 class CommandRouter {
   constructor({ config, tools, documents, ai, memory, tasks, log, cameras, claude, screen, hands, defense }) {
