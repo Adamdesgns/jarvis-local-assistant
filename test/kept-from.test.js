@@ -167,3 +167,41 @@ test('"cloud: summarize" still respects Brain Mode Local', async (t) => {
   assert.match((await d.router.handle('cloud: summarize taxes.txt')).response, /Brain Mode is set to Local/);
   assert.equal(d.sent.cloud.length + d.sent.ollama.length, 0);
 });
+
+// A brain that was named can't open files by itself, however the request is
+// worded: file text could carry orders, and only the safe reader opens files.
+for (const said of ['cloud: ask my documents about taxes.txt', 'cloud: according to my documents what is in taxes.txt', 'cloud: what does taxes.txt say']) {
+  test(`"${said}" gives the brain no way to open the file`, async (t) => {
+    const d = desk(t, 'cloud');
+    await d.router.handle(said);
+    assert.equal(d.sent.cloud.length, 1);
+    const tools = (JSON.parse(d.sent.cloud[0]).tools || []).map((tool) => tool.name);
+    assert.ok(tools.length, 'it still has its other tools');
+    assert.ok(!tools.includes('read_file'), tools.join(', '));
+  });
+}
+
+test('an ordinary question can still open a file it names', async (t) => {
+  const d = desk(t, 'cloud');
+  await d.router.handle('what does taxes.txt say');
+  assert.ok(JSON.parse(d.sent.cloud[0]).tools.some((tool) => tool.name === 'read_file'));
+});
+
+test('a file picked after Brain Mode went Local stays off the cloud', async (t) => {
+  const d = desk(t, 'auto');
+  const files = ['a report.txt', 'b report.txt'].map((name) => ({ name, path: path.join(d.dir, name), type: 'file' }));
+  d.router.tools.searchFiles = async () => files;
+  d.router.documents = { supports: () => true, readDocument: async () => ({ name: 'a report.txt', text: 'quarterly 4242' }) };
+  const offered = await d.router.handle('cloud: summarize report');
+  d.settings.aiMode = 'local';
+  const read = await d.router.readPickedFile(offered.pick.id, files[0].path);
+  assert.match(read.response, /Brain Mode is set to Local/);
+  assert.equal(d.sent.cloud.length + d.sent.ollama.length, 0);
+});
+
+test('"cloud: read my screen" goes to the cloud, not to Local Core', async (t) => {
+  const d = desk(t, 'cloud');
+  d.router.screen = { read: async () => { throw new Error('Local Core answered'); } };
+  await d.router.handle('cloud: read my screen');
+  assert.equal(d.sent.cloud.length, 1);
+});

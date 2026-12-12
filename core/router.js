@@ -133,6 +133,7 @@ function asksForDate(text, assistantName) {
 const FORCE = { ollama: 'local', cloud: 'cloud' };
 // The requests the document reader takes.
 const READS_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:the\s+)?(.+)/i;
+const NOT_A_FILE = /\b(?:screen|folder|director(?:y|ies))\b/i;
 
 class CommandRouter {
   constructor({ config, tools, documents, ai, memory, tasks, log, cameras, claude, screen, hands, defense }) {
@@ -287,7 +288,7 @@ class CommandRouter {
     // brain takes its few from the rest, once it knows which it may see.
     const memories = this.memory.search(text, 1000).filter((item) => item.keptFrom !== 'ai');
     const openTasks = this.tasks.list({ status: 'open' }).filter((item) => item.keptFrom !== 'ai');
-    const aiResult = await this.#brain(stream).reply(text, { memories, project, ...(forceMode ? { forceMode } : {}), ...(stream.brain === 'ollama' ? { keepLocal: true } : {}), onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: openTasks, unattended: stream.unattended === true });
+    const aiResult = await this.#brain(stream).reply(text, { memories, project, ...(forceMode ? { forceMode } : {}), ...(stream.brain === 'ollama' ? { keepLocal: true } : {}), ...(stream.brain ? { noFileReading: true } : {}), onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: openTasks, unattended: stream.unattended === true });
     const extra = { detail: aiResult.detail, success: aiResult.ok };
     // When the brain used a tool that changed local state, hand the fresh
     // list back so the modules redraw instead of showing stale data.
@@ -360,7 +361,7 @@ class CommandRouter {
 
     // Reading a file goes the safe way below, whoever reads it: its text could
     // carry orders, so it is read with no tools and not remembered.
-    if ((brain === 'ollama' || brain === 'cloud') && !READS_FILE.test(text)) {
+    if ((brain === 'ollama' || brain === 'cloud') && !(READS_FILE.test(text) && !NOT_A_FILE.test(text))) {
       const sent = await this.#askBrain(text, project, stream);
       this.#log(asked, sent);
       return sent;
@@ -810,6 +811,9 @@ class CommandRouter {
   }
 
   async #readFile(item, stream = {}) {
+    // Brain Mode may have gone Local since the list came up.
+    const refused = this.#cloudRefused(stream);
+    if (refused) return refused;
     try {
       const document = await this.documents.readDocument(item.path, 14000);
       if (stream.stopped?.()) return this.#result('Okay.', 'documents', { read: true });

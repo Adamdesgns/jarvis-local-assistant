@@ -94,7 +94,10 @@ class AIService {
   #registryFor(context, text = '') {
     if (context.untrustedContent === true) return [];
     const asker = { reader: context.reader, keepLocal: context.keepLocal === true };
-    const registry = onlyPickedFiles((this.registry || []).map((tool) => ({ ...tool, execute: (args) => tool.execute(args, asker) })), text);
+    // A brain named with "ollama:" or "cloud:" skipped Local Core, and with it
+    // the safe reader. It doesn't get to open files.
+    const tools = (this.registry || []).filter((tool) => !(context.noFileReading === true && tool.name === 'read_file'));
+    const registry = onlyPickedFiles(tools.map((tool) => ({ ...tool, execute: (args) => tool.execute(args, asker) })), text);
     if (context.unattended === true) return registry.filter((tool) => tool.unattendedSafe === true);
     return registry;
   }
