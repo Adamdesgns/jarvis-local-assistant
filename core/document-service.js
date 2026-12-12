@@ -1,11 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const pdfParse = require('pdf-parse');
 const mammoth = require('mammoth');
 const AdmZip = require('adm-zip');
 const { XMLParser } = require('fast-xml-parser');
 const { matchWorkspace } = require('../src/workspaces');
+const places = require('./known-folders');
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.log', '.js', '.ts', '.html', '.css', '.xml', '.yaml', '.yml']);
 const DOCUMENT_EXTENSIONS = new Set([...TEXT_EXTENSIONS, '.pdf', '.docx', '.xlsx']);
@@ -76,6 +76,22 @@ function smartUploadName(extension, now = new Date()) {
   return `${prefix} ${stamp}`;
 }
 
+// Windows paths ignore upper and lower case.
+function plainPath(value) {
+  const full = path.resolve(String(value));
+  return process.platform === 'win32' ? full.toLowerCase() : full;
+}
+
+function samePath(a, b) {
+  return plainPath(a) === plainPath(b);
+}
+
+function isInside(target, root) {
+  const base = plainPath(root);
+  const full = plainPath(target);
+  return full === base || full.startsWith(base.endsWith(path.sep) ? base : `${base}${path.sep}`);
+}
+
 function arrayOf(value) {
   if (value === undefined || value === null) return [];
   return Array.isArray(value) ? value : [value];
@@ -110,9 +126,10 @@ function readXlsx(filePath) {
 }
 
 class DocumentService {
-  constructor({ config, shell, emit }) {
+  constructor({ config, shell, emit, knownFolder }) {
     this.config = config;
     this.shell = shell;
+    this.knownFolder = knownFolder || places.knownFolder;
     this.emit = emit || (() => {});
   }
 
@@ -126,9 +143,17 @@ class DocumentService {
     let resolved;
     try { resolved = path.resolve(target); } catch { return false; }
     return this.approvedRoots().some((root) => {
-      const base = path.resolve(root);
-      return resolved === base || resolved.startsWith(`${base}${path.sep}`);
+      return isInside(resolved, root);
     });
+  }
+
+  // Where it really leads, too: a link inside an approved folder can point
+  // anywhere on the PC.
+  async isReallyAllowed(target) {
+    if (!this.isAllowed(target)) return false;
+    const real = await fs.promises.realpath(target);
+    const roots = await Promise.all(this.approvedRoots().map((root) => fs.promises.realpath(root).catch(() => root)));
+    return roots.some((root) => isInside(real, root));
   }
 
   resolveLocation(label = '') {
@@ -138,11 +163,59 @@ class DocumentService {
     const project = matchWorkspace(query, Object.keys(projects).filter((name) => projects[name]));
     if (project) return projects[project];
     const roots = this.approvedRoots();
-    const named = roots.find((root) => path.basename(root).toLowerCase() === query || query.includes(path.basename(root).toLowerCase()));
+    const key = places.folderKey(query);
+    if (key) {
+      const real = this.knownFolder(key);
+      const same = roots.find((root) => samePath(root, real));
+      if (same || this.isAllowed(real)) return same || real;
+      // Moved: Windows has said where it is, so another approved folder that
+      // happens to have the name (the old one, a backup) is not it. Not moved:
+      // someone who approved D:\Downloads instead means that one.
+      if (!samePath(real, places.defaultFolder(key))) return '';
+      return roots.find((root) => path.basename(root).toLowerCase() === key) || '';
+    }
+    const named = roots.find((root) => {
+      // A whole drive has no name, and "" is inside every sentence.
+      const base = path.basename(root).toLowerCase();
+      return base && query.includes(base);
+    });
     if (named) return named;
-    const homeCandidate = ['documents', 'desktop', 'downloads'].includes(query) ? path.join(os.homedir(), query[0].toUpperCase() + query.slice(1)) : '';
-    if (homeCandidate && this.isAllowed(homeCandidate)) return homeCandidate;
     return query ? '' : (roots[0] || '');
+  }
+
+  // A folder the user named out loud: which one, where it is, and whether
+  // JARVIS may look inside. Null when it is not a place at all.
+  findPlace(name) {
+    const said = String(name || '').trim().replace(/^["'“]|["'”]$/g, '');
+    const key = places.folderKey(said);
+    if (key) {
+      const resolved = this.resolveLocation(key);
+      return { label: `Your ${places.FOLDERS[key]} folder`, path: resolved || this.knownFolder(key), allowed: Boolean(resolved) };
+    }
+    if (path.isAbsolute(said) && (process.platform !== 'win32' || /^(?:[a-z]:|\\\\)/i.test(said))) return { label: 'That folder', path: path.resolve(said), allowed: this.isAllowed(said) };
+    // Anything else has to be called a folder: "show my tasks" is not about a
+    // workspace named tasks.
+    const folder = said.toLowerCase().match(/^(?:(?:my|the)\s+)?(.+?)\s+(?:folder|directory|workspace)$/);
+    if (!folder) return null;
+    const plain = folder[1];
+    const projects = this.config.getSettings().projects || {};
+    const project = Object.prototype.hasOwnProperty.call(projects, plain) ? projects[plain] : '';
+    const found = project || this.approvedRoots().find((root) => path.basename(root).toLowerCase() === plain);
+    return found ? { label: `Your ${project ? `${plain} workspace` : `${path.basename(found)} folder`}`, path: found, allowed: this.isAllowed(found) } : null;
+  }
+
+  // What is in a folder, newest files first. Names only: nothing is opened.
+  async listFolder(directory) {
+    if (!await this.isReallyAllowed(directory)) throw new Error('That folder is outside your approved folders.');
+    const entries = (await fs.promises.readdir(directory, { withFileTypes: true }))
+      .filter((entry) => !SKIP_DIRECTORIES.has(entry.name) && !/^(?:desktop\.ini|thumbs\.db)$/i.test(entry.name));
+    const files = await Promise.all(entries.filter((entry) => entry.isFile()).map(async (entry) => {
+      let modified = 0;
+      try { modified = (await fs.promises.stat(path.join(directory, entry.name))).mtimeMs; } catch { /* still worth naming */ }
+      return { name: entry.name, modified };
+    }));
+    files.sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));
+    return { folders: entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((a, b) => a.localeCompare(b)), files: files.map((file) => file.name) };
   }
 
   supports(filePath) {
@@ -150,7 +223,7 @@ class DocumentService {
   }
 
   async readDocument(filePath, maxCharacters = 50000) {
-    if (!this.isAllowed(filePath)) throw new Error('That document is outside your approved folders.');
+    if (!await this.isReallyAllowed(filePath)) throw new Error('That document is outside your approved folders.');
     const stats = await fs.promises.stat(filePath);
     if (!stats.isFile()) throw new Error('That path is not a document.');
     if (stats.size > 25 * 1024 * 1024) throw new Error('That document is larger than the current 25 MB reading limit.');
@@ -180,7 +253,7 @@ class DocumentService {
   // Break a document into cited passages: real page numbers for PDFs, and
   // numbered sections for everything else, so answers can point back to a spot.
   async readPassages(filePath, maxChars = 120000) {
-    if (!this.isAllowed(filePath)) throw new Error('That document is outside your approved folders.');
+    if (!await this.isReallyAllowed(filePath)) throw new Error('That document is outside your approved folders.');
     const extension = path.extname(filePath).toLowerCase();
     const name = path.basename(filePath);
     if (extension === '.pdf') {
@@ -283,7 +356,10 @@ class DocumentService {
   }
 
   async createTextFile(location, name, content, extension = '.txt') {
-    const directory = this.resolveLocation(location);
+    // A note has to land somewhere: if the real Documents is not approved,
+    // the approved folder of that name still is.
+    const directory = this.resolveLocation(location)
+      || this.approvedRoots().find((root) => path.basename(root).toLowerCase() === String(location).toLowerCase());
     if (!directory || !this.isAllowed(directory)) throw new Error('Choose or approve that destination folder in Settings first.');
     const safeExtension = extension.startsWith('.') ? extension : `.${extension}`;
     const base = cleanName(name, 'JARVIS Note').replace(/\.[^.]+$/, '');
@@ -409,8 +485,8 @@ class DocumentService {
     const directory = this.resolveLocation(location);
     if (!directory || !this.isAllowed(directory)) {
       const name = String(location || '').trim().replace(/^(?:my|the)\s+/i, '').replace(/^\w/, (letter) => letter.toUpperCase()) || 'That folder';
-      const home = ['documents', 'desktop', 'downloads'].includes(name.toLowerCase());
-      if (home && !fs.existsSync(path.join(os.homedir(), name))) throw new Error(`I couldn't find your ${name} folder on this PC.`);
+      const key = places.folderKey(name);
+      if (key && !fs.existsSync(this.knownFolder(key))) throw new Error(`I couldn't find your ${name} folder on this PC.`);
       throw new Error(`${name} isn't one of the folders I'm allowed to use. Add it in Settings, under System.`);
     }
     const categories = {

@@ -3,6 +3,10 @@
    absent: those run only through the deterministic router with approval
    cards, never on the model's own initiative. */
 
+const { maySee } = require('./kept-from');
+
+// A tool also gets { reader, keepLocal }: which brain is calling it
+// (core/kept-from.js).
 function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras, getAi }) {
   const registry = [
     {
@@ -17,8 +21,8 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
         },
         required: ['title']
       },
-      execute: async (args) => {
-        const task = tasks.add({ title: String(args.title || '').slice(0, 200), repeat: args.repeat || null });
+      execute: async (args, { keepLocal } = {}) => {
+        const task = tasks.add({ title: String(args.title || '').slice(0, 200), repeat: args.repeat || null, ...(keepLocal ? { keptFrom: 'cloud' } : {}) });
         return { ok: true, task: { title: task.title, repeat: task.repeat } };
       }
     },
@@ -27,9 +31,9 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
       description: 'List the currently open tasks.',
       unattendedSafe: true,
       parameters: { type: 'object', properties: {} },
-      execute: async () => ({
+      execute: async (_args, { reader } = {}) => ({
         ok: true,
-        tasks: tasks.list({ status: 'open' }).slice(0, 10).map((task) => ({ title: task.title, project: task.project, dueAt: task.dueAt }))
+        tasks: tasks.list({ status: 'open' }).filter((task) => maySee(task, reader)).slice(0, 10).map((task) => ({ title: task.title, project: task.project, dueAt: task.dueAt }))
       })
     },
     {
@@ -41,7 +45,7 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
         properties: { text: { type: 'string', description: 'The note to remember' } },
         required: ['text']
       },
-      execute: async (args) => ({ ok: true, saved: memory.add(String(args.text || '').slice(0, 500)).text })
+      execute: async (args, { keepLocal } = {}) => ({ ok: true, saved: memory.add(String(args.text || '').slice(0, 500), 'general', keepLocal ? 'cloud' : '').text })
     },
     {
       name: 'search_memory',
@@ -52,11 +56,11 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
         properties: { query: { type: 'string' } },
         required: ['query']
       },
-      execute: async (args) => ({ ok: true, matches: memory.search(String(args.query || ''), 5).map((item) => item.text) })
+      execute: async (args, { reader } = {}) => ({ ok: true, matches: memory.search(String(args.query || ''), 1000).filter((item) => maySee(item, reader)).slice(0, 5).map((item) => item.text) })
     },
     {
       name: 'search_files',
-      description: 'Search the approved folders for files by name or content keywords. Returns names and paths only.',
+      description: 'Search the approved folders for files whose NAME contains a keyword. Returns names and paths only. To see everything in one folder, use list_folder instead.',
       unattendedSafe: true,
       parameters: {
         type: 'object',
@@ -65,7 +69,26 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
       },
       execute: async (args) => {
         const files = await tools.searchFiles(String(args.query || ''));
+        if (!files.length) return { ok: true, files: [], note: 'No file matched. Tell the user nothing was found. Do not name any file.' };
         return { ok: true, files: files.slice(0, 8).map((file) => ({ name: file.name, path: file.path })) };
+      }
+    },
+    {
+      name: 'list_folder',
+      description: 'List what is inside one of the user\'s folders, newest files first. Names only.',
+      unattendedSafe: true,
+      parameters: {
+        type: 'object',
+        properties: { folder: { type: 'string', description: 'Folder name such as "downloads", "documents" or "desktop", a workspace name, or a full path' } },
+        required: ['folder']
+      },
+      execute: async (args) => {
+        if (!documents || typeof documents.findPlace !== 'function') return { ok: false, error: 'Listing folders is unavailable.' };
+        const place = documents.findPlace(String(args.folder || ''));
+        if (!place) return { ok: false, error: 'No folder by that name. Ask the user which folder they mean.' };
+        if (!place.allowed) return { ok: false, error: `${place.label} is not one of the approved folders, so it cannot be listed. The user can add it in Settings, under System.` };
+        const inside = await documents.listFolder(place.path);
+        return { ok: true, folder: place.path, totalFiles: inside.files.length, totalFolders: inside.folders.length, files: inside.files.slice(0, 40), folders: inside.folders.slice(0, 20) };
       }
     },
     {

@@ -13,11 +13,26 @@ function keyWords(text) {
     .filter((word) => word && !FILLER.has(word));
 }
 
-// How many of the request's key words appear in `text`. A word also counts
-// when one is the start of the other ("calling" finds "call").
-function matchScore(words, text) {
-  const target = keyWords(text);
-  return words.reduce((score, word) => score + (target.some((other) => other.startsWith(word) || word.startsWith(other)) ? 1 : 0), 0);
+// Two words are the same word when they match exactly, or when one is the
+// start of the other ("calling" finds "call"). The start-of rule needs at
+// least three letters: with fewer, "b" was the start of "boat", so "forget
+// about the boat" deleted "Plan B for the shop" for good (review, 2026-12-09).
+function sameWord(a, b) {
+  if (a === b) return true;
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  return shorter.length >= 3 && longer.startsWith(shorter);
 }
 
-module.exports = { keyWords, matchScore };
+// How many of the request's key words appear in `text`.
+function matchScore(words, text) {
+  const target = keyWords(text);
+  return words.reduce((score, word) => score + (target.some((other) => sameWord(word, other)) ? 1 : 0), 0);
+}
+
+// How many of the request's key words appear in `text` exactly.
+function exactMatches(words, text) {
+  const target = new Set(keyWords(text));
+  return words.filter((word) => target.has(word)).length;
+}
+
+module.exports = { keyWords, matchScore, exactMatches };

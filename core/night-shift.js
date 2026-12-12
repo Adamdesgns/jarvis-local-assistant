@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { isWithinWindow } = require('./autonomy-rules');
+const { parse: parseBrainWord } = require('../src/brain-words');
 
 // The night shift: scheduled brain jobs that run unattended and leave DRAFT
 // files behind — never sends, never deletes. Rails are enforced here in code,
@@ -122,17 +123,25 @@ class NightShiftService {
       return finish(false, `Night shift limit reached (${settings.maxJobs} jobs tonight).`);
     }
 
+    // A job marked "local:" must never reach an AI, and a draft needs one.
+    const named = parseBrainWord(item.action.prompt, this.config.getSettings().assistantName);
+    if (named.brain === 'local') {
+      return finish(false, 'This job starts with “local:”, so it was not sent to an AI. Remove that word to have it drafted.');
+    }
+
     // Cloud inference needs the job opting in, a budget above zero, AND the
     // night's estimated spend still under that budget. Spend is summed from
     // the journal, so a restart mid-night cannot reset the meter.
     const spentTonight = this.#entries()
       .filter((entry) => entry.type === 'job' && Date.parse(entry.startedAt) >= this.#nightStartMs(now, settings.start))
       .reduce((total, entry) => total + (Number(entry.usd) || 0), 0);
-    const cloudAllowed = item.action.cloud === true && settings.cloudBudget > 0 && spentTonight < settings.cloudBudget;
+    const cloudAllowed = named.brain !== 'ollama' && item.action.cloud === true && settings.cloudBudget > 0 && spentTonight < settings.cloudBudget;
     const context = { unattended: true, project: item.action.project || 'general' };
     let jobUsd = 0;
     if (!cloudAllowed) {
       context.forceMode = 'local';
+      // Said to "ollama:", so the cloud must not hear about it later either.
+      if (named.brain === 'ollama') context.keepLocal = true;
     } else {
       context.onUsage = ({ inputTokens, outputTokens } = {}) => {
         jobUsd += ((Number(inputTokens) || 0) * USD_PER_MTOKEN.input + (Number(outputTokens) || 0) * USD_PER_MTOKEN.output) / 1e6;

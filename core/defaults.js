@@ -1,12 +1,5 @@
-const path = require('node:path');
-const os = require('node:os');
+const { approvedByDefault } = require('./known-folders');
 const { defaultQuickCommands } = require('../src/shortcuts');
-
-function windowsHomeFolder(name) {
-  return process.platform === 'win32'
-    ? path.join(os.homedir(), name)
-    : path.join(os.homedir(), name);
-}
 
 const DEFAULT_SETTINGS = {
   settingsVersion: 12,
@@ -149,9 +142,7 @@ const DEFAULT_SETTINGS = {
     browser: { x: 22, y: 8, w: 56, h: 72 }
   },
   searchRoots: [
-    windowsHomeFolder('Documents'),
-    windowsHomeFolder('Desktop'),
-    windowsHomeFolder('Downloads')
+    ...approvedByDefault()
   ],
   // Empty on purpose: workspaces are the user's own list, added in Settings.
   // (Until v11 three of the developer's project names shipped here.)

@@ -122,10 +122,13 @@ function setCoreState(coreState, kicker) {
   window.jarvis.setUIState(coreState, kicker || labels[coreState]);
 }
 
-function setResponse(message) {
+function setResponse(message, { terminal: toTerminal = true } = {}) {
   $('jarvis-response').textContent = message;
   window.JarvisCommandCenter?.setResponse?.(message);
   showOrbReply(message);
+  // A streamed reply calls this once per chunk with the text so far; the
+  // console gets the finished reply once, when submitCommand returns it.
+  if (!toTerminal) return;
   // Everything JARVIS says also scrolls past in the console. Lines that start
   // with "› " are the echo of what you just asked, not his answer.
   const text = String(message || '');
@@ -168,28 +171,91 @@ function showDocumentOutput(title, content) {
   window.JarvisCommandCenter?.showDocument?.(title, content);
 }
 
-function renderOllamaStatus(status = {}) {
-  state.ollamaStatus = status;
-  const ready = Boolean(status.ready || status.online);
-  $('ollama-title').textContent = ready ? 'LOCAL BRAIN ONLINE' : String(status.state || 'CONNECTING').replace(/-/g, ' ').toUpperCase();
-  $('ollama-detail').textContent = status.message || (ready ? 'Ollama is ready.' : 'No API key or credits required.');
-  const color = ready ? '#61efb2' : status.state === 'error' ? '#ff766d' : '#ffb21f';
-  $('ollama-light').style.background = color;
-  $('ollama-light').style.boxShadow = `0 0 8px ${color}`;
+// The button acts on the model in the box, so once the box is changed it
+// stops describing the old one.
+let connectLabel = 'CONNECT / REPAIR OLLAMA';
+function labelConnectButton() {
+  const { missing, model } = state.ollamaStatus || {};
+  const plain = (name) => String(name || '').trim().toLowerCase().replace(/:latest$/, '');
+  const typed = plain($('setting-ollama-model').value);
   const button = $('connect-ollama');
-  const busy = ['connecting', 'starting', 'downloading'].includes(status.state);
-  button.disabled = busy;
-  button.textContent = status.state === 'downloading' && status.percent !== null && status.percent !== undefined
-    ? `DOWNLOADING LOCAL BRAIN — ${status.percent}%`
-    : ready ? 'OLLAMA CONNECTED' : busy ? 'CONNECTING…' : 'CONNECT / REPAIR OLLAMA';
-  if (status.message && status.state !== 'online') setResponse(status.message);
-  if (status.state === 'online') setResponse('Ollama is connected. Open-ended local conversation is ready.');
+  const changed = !button.disabled && Boolean(missing || model) && typed && typed !== plain(missing || model);
+  button.textContent = changed ? 'USE THIS MODEL' : connectLabel;
 }
 
-async function connectOllama() {
+function renderOllamaStatus(status = {}) {
+  state.ollamaStatus = status;
+  const ready = Boolean(status.ready);
+  // Green means a model really loaded. Ollama answering the door isn't proof:
+  // it does that even when it can't run anything.
+  const verified = ready && Boolean(status.verified);
+  $('ollama-title').textContent = verified ? 'LOCAL BRAIN ONLINE'
+    : ready ? 'OLLAMA IS RUNNING'
+      : status.state === 'error' ? 'LOCAL BRAIN NOT WORKING'
+        : status.state === 'testing' ? 'TESTING LOCAL BRAIN'
+          : String(status.state || 'CONNECTING').replace(/-/g, ' ').toUpperCase();
+  $('ollama-detail').textContent = status.message || 'No API key or credits required.';
+  const color = verified ? '#61efb2' : status.state === 'error' ? '#ff766d' : '#ffb21f';
+  $('ollama-light').style.background = color;
+  $('ollama-light').style.boxShadow = `0 0 8px ${color}`;
+  const busy = ['connecting', 'starting', 'downloading', 'testing'].includes(status.state);
+  $('connect-ollama').disabled = busy;
+  connectLabel = status.state === 'downloading' && status.percent !== null && status.percent !== undefined
+    ? `DOWNLOADING LOCAL BRAIN — ${status.percent}%`
+    : status.state === 'testing' ? 'TESTING…'
+      : busy ? 'CONNECTING…'
+        : verified ? 'OLLAMA CONNECTED'
+          : status.missing ? `DOWNLOAD ${status.missing.toUpperCase()}`
+            : ready ? 'TEST LOCAL BRAIN' : 'CONNECT / REPAIR OLLAMA';
+  labelConnectButton();
+  // What a reply just proved belongs in Settings only: the reply itself is on
+  // the screen.
+  if (status.quiet || !status.message) return;
+  const line = verified ? 'Ollama is connected. Open-ended local conversation is ready.'
+    : ready && !status.missing ? `Ollama is running with ${status.model}.` : status.message;
+  // Steps on the way (a download counting up) stay out of the console.
+  setResponse(line, { terminal: !busy });
+}
+
+// The choices under MODEL SIZE: three suggestions, whatever else is already
+// in Ollama, and typing a name by hand.
+const MODEL_SIZES = [
+  ['qwen3:4b', 'SMALL · FASTEST · ~3 GB'],
+  ['qwen3:8b', 'BALANCED · RECOMMENDED · ~5 GB'],
+  ['qwen3:14b', 'ADVANCED · NEEDS 10+ GB']
+];
+
+function renderModelChoices(installed = null) {
+  const select = $('setting-ollama-preset');
+  const have = new Set((installed || []).map((name) => name.toLowerCase()));
+  const option = (value, label) => { const item = document.createElement('option'); item.value = value; item.textContent = label; return item; };
+  select.replaceChildren(
+    ...MODEL_SIZES.map(([name, label]) => option(name, !installed ? label : `${label} · ${have.has(name) ? 'INSTALLED' : 'NOT DOWNLOADED'}`)),
+    ...(installed || []).filter((name) => !MODEL_SIZES.some(([size]) => size === name.toLowerCase())).map((name) => option(name, `${name.toUpperCase()} · INSTALLED`)),
+    option('custom', 'CUSTOM MODEL NAME')
+  );
+  syncModelChoice();
+}
+
+function syncModelChoice() {
+  const select = $('setting-ollama-preset');
+  const typed = $('setting-ollama-model').value.trim().toLowerCase();
+  const match = [...select.options].find((item) => item.value.toLowerCase() === typed || item.value.toLowerCase() === `${typed}:latest`);
+  select.value = match ? match.value : 'custom';
+  labelConnectButton();
+}
+
+async function refreshModelChoices() {
+  try { renderModelChoices(await window.jarvis.ollamaModels()); } catch { /* the suggestions are still there */ }
+}
+
+async function connectOllama(options = {}) {
   renderOllamaStatus({ state: 'connecting', ready: false, message: 'Connecting to the local brain…' });
   try {
-    renderOllamaStatus(await window.jarvis.connectOllama());
+    // Every step, the last one included, arrives as an ollama:status event.
+    await window.jarvis.connectOllama(options);
+    if (options.model) state.settings.ollamaModel = options.model;
+    refreshModelChoices();
   } catch (error) {
     renderOllamaStatus({ state: 'error', ready: false, message: friendlyError(error) });
   }
@@ -928,7 +994,7 @@ const terminal = (() => {
       const k = key(item);
       if (seenActivity.has(k)) continue;
       seenActivity.add(k);
-      push('activity', `${item.command || item.type} · ${item.source || 'local'}`);
+      push('activity', `${item.command || item.type} · ${window.BrainWords.answeredBy(item)}`);
     }
   }
 
@@ -1174,7 +1240,7 @@ function renderActivity(items = state.activity) {
   for (const item of items.slice(0, 20)) {
     const row = document.createElement('div'); row.className = 'activity-item';
     const title = document.createElement('b'); title.textContent = item.command || item.type;
-    const meta = document.createElement('span'); meta.textContent = `${item.source || 'local'} · ${new Date(item.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    const meta = document.createElement('span'); meta.textContent = `${window.BrainWords.answeredBy(item)} · ${new Date(item.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
     row.append(title, meta); list.append(row);
   }
 }
@@ -1229,9 +1295,14 @@ function folderEntry(folder) {
   return { name: folder.split(/[\\/]/).filter(Boolean).pop() || folder, path: folder, type: 'folder', modifiedAt: null, size: 0 };
 }
 
+// Whichever view was asked for last wins, even if an older one loads slower.
+let fileView = 0;
+
 async function showFileRoots() {
+  const view = ++fileView;
   try {
     const home = await window.jarvis.files.home();
+    if (view !== fileView) return;
     state.currentDirectory = '';
     $('file-breadcrumb').textContent = 'APPROVED LOCATIONS';
     $('file-pin').textContent = '☆';
@@ -1256,6 +1327,7 @@ async function showFileRoots() {
 }
 
 async function browseDirectory(directory) {
+  const view = ++fileView;
   try {
     state.currentDirectory = directory;
     $('file-breadcrumb').textContent = directory;
@@ -1263,7 +1335,8 @@ async function browseDirectory(directory) {
     $('scan-path').textContent = directory;
     $('file-pin').textContent = (state.settings.pinnedFolders || []).includes(directory) ? '★' : '☆';
     $('file-watch').classList.toggle('active', (state.settings.watchedFolders || []).some((entry) => entry.path === directory));
-    renderFileRows(await window.jarvis.files.list(directory));
+    const items = await window.jarvis.files.list(directory);
+    if (view === fileView) renderFileRows(items);
   } catch (error) { showToast(friendlyError(error)); }
 }
 
@@ -1297,7 +1370,8 @@ function finishSearchExperience(force = false, instant = false) {
   setTimeout(() => document.body.classList.remove('reforming'), 900);
   if (state.searchTemporary || force) {
     // Unless a new search has opened it again by then.
-    const hide = () => { if (!state.searchActive) explorer.classList.add('hidden-module'); };
+    // And unless it has been opened to stay since.
+    const hide = () => { if (!state.searchActive && (force || state.hiddenModules.includes('file-explorer'))) explorer.classList.add('hidden-module'); };
     if (instant) hide();
     else setTimeout(hide, state.settings.motionMode === 'reduced' ? 50 : 650);
   }
@@ -1411,9 +1485,11 @@ function renderVoiceStatus(status) {
   state.voiceStatus = status || {};
   const installed = Boolean(status?.installed);
   const running = Boolean(status?.running);
-  const wake = Boolean(status?.wakeReady);
+  const setupFailed = Boolean(status?.setupFailed);
+  // A failed setup never shows green, even if the old engine came back up.
+  const wake = Boolean(status?.wakeReady) && !setupFailed;
   $('voice-dot').style.background = wake ? '#61efb2' : running ? '#ffb21f' : '#ff665c';
-  $('voice-status').textContent = wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
+  $('voice-status').textContent = setupFailed ? 'VOICE SETUP FAILED · SEE SETTINGS' : wake ? `SAY “${wakePhrase()}” · LOCAL VOICE READY` : running ? 'PUSH-TO-TALK READY · WAKE WORD STARTING' : 'LOCAL VOICE NEEDS SETUP';
   $('local-voice-light').style.background = wake ? '#61efb2' : installed ? '#ffb21f' : '#ff665c';
   $('local-voice-title').textContent = wake ? `${wakePhrase()} IS ACTIVE` : installed ? 'LOCAL VOICE INSTALLED' : 'LOCAL VOICE NOT INSTALLED';
   $('local-voice-detail').textContent = status?.message || 'No API key or credits required.';
@@ -1691,7 +1767,8 @@ async function describeScreen(question) {
 
 function looksLikeFileSearch(command) {
   const text = command.trim();
-  return /^(?:jarvis[, ]*)?(?:can you\s+)?(?:find|locate|look for|search(?: my (?:computer|files))? for|find\s+and\s+open)\s+/i.test(text)
+  return /^search[_ ]files\b/i.test(text)
+    || /^(?:jarvis[, ]*)?(?:can you\s+)?(?:find|locate|look for|search(?: my (?:computer|files))? for|find\s+and\s+open)\s+/i.test(text)
     || /^(?:search|find|look)\s+(?:inside|through)\s+(?:my\s+)?documents?/i.test(text)
     || /^open\s+.*\b(latest|newest|file|document|report|proposal|instructions|manual|pdf|docx|xlsx)\b/i.test(text);
 }
@@ -1701,14 +1778,17 @@ async function executeCommand(command) {
   if (!text) return;
   $('command-input').value = '';
   // Screen vision is captured in the main process, never through the router.
-  if (looksLikeScreenView(text)) { setResponse(`› ${text}`); return describeScreen(text); }
+  // "local:" goes to the router, which refuses. "ollama:" and "cloud:" are
+  // turned away there: they would describe a screen they were never shown.
+  const directed = window.BrainWords.parse(text, state.settings?.assistantName);
+  if (directed.brain !== 'local' && looksLikeScreenView(text)) { setResponse(`› ${text}`); return describeScreen(text); }
   state.streamBuffer = '';
   // A new request leaves an unanswered list behind: nothing from it is read.
   if (state.pick) closeFileExplorer({ silent: true });
   state.searchDismissed = false;
   document.body.classList.add('busy');
-  if (looksLikeFileSearch(text)) startSearchExperience(text);
-  else setCoreState('processing', 'ROUTING LOCAL COMMAND');
+  if (looksLikeFileSearch(directed.text) && !['ollama', 'cloud'].includes(directed.brain)) startSearchExperience(directed.text);
+  else setCoreState('processing', 'WORKING ON IT');
   setResponse(`› ${text}`);
   try {
     const result = await window.jarvis.submitCommand(text, state.activeProject);
@@ -1718,6 +1798,10 @@ async function executeCommand(command) {
     if (result.openSettings) openSettings();
     if (result.document) showDocumentOutput(result.document.name, result.response);
     if (result.approval) showApproval(result.approval);
+    // Nothing in this answer needs the search display: put it away. Left up, it
+    // also keeps him from speaking.
+    if (state.searchActive && !result.files && !result.pick && !result.read) finishSearchUnlessPicking();
+    if (result.browse) { toggleModule('file-explorer', true); browseDirectory(result.browse); }
     if (result.pick) {
       // Closed while the search was still running? Then the answer is no.
       if (state.searchDismissed) { declinePick(result.pick.id); return; }
@@ -1736,7 +1820,7 @@ async function executeCommand(command) {
         $('scan-path').textContent = result.openedFile.path;
         setTimeout(finishSearchUnlessPicking, state.settings.motionMode === 'cinematic' ? 1700 : 500);
       } else if (result.needsChoice) {
-        $('scan-label').textContent = 'MULTIPLE MATCHES · SELECT ONE';
+        $('scan-label').textContent = result.files.length === 1 ? 'ONE MATCH · SELECT IT TO OPEN' : 'MULTIPLE MATCHES · SELECT ONE';
         $('scan-path').textContent = result.query;
       } else if (!result.files.length) {
         $('scan-label').textContent = 'NO MATCH FOUND';
@@ -1751,7 +1835,7 @@ async function executeCommand(command) {
     // Defense entries speak their own situation read from the defense:enter
     // event — speaking the short ack here would cancel it mid-sentence.
     if (result.defense === 'enter') { /* the read has the floor */ }
-    else if (!result.approval && !state.searchActive) speak(result.response);
+    else if (!result.approval && !state.searchActive) speak(result.say || result.response);
     else if (!result.approval && (result.openedFile || result.spoken)) speak(result.response);
     // A staged quip runs after he says his opening line — the alarm and the
     // red alert play over it, and the punchline lands when the noise stops.
@@ -2265,8 +2349,8 @@ function initSettingsTabs() {
 
 function openSettings(tab = 'general') {
   $('setting-ollama-model').value = state.settings.ollamaModel || 'qwen3:8b';
-  const presets = ['qwen3:4b', 'qwen3:8b', 'qwen3:14b'];
-  $('setting-ollama-preset').value = presets.includes($('setting-ollama-model').value) ? $('setting-ollama-model').value : 'custom';
+  renderModelChoices();
+  refreshModelChoices();
   $('setting-ai-mode').value = state.settings.aiMode || 'local';
   $('setting-openai-model').value = state.settings.openaiModel || 'gpt-5-mini';
   $('setting-openai-key').value = '';
@@ -2683,11 +2767,9 @@ function bindEvents() {
   $('setting-ollama-preset').addEventListener('change', () => {
     const preset = $('setting-ollama-preset').value;
     if (preset !== 'custom') $('setting-ollama-model').value = preset;
+    labelConnectButton();
   });
-  $('setting-ollama-model').addEventListener('input', () => {
-    const presets = ['qwen3:4b', 'qwen3:8b', 'qwen3:14b'];
-    $('setting-ollama-preset').value = presets.includes($('setting-ollama-model').value.trim()) ? $('setting-ollama-model').value.trim() : 'custom';
-  });
+  $('setting-ollama-model').addEventListener('input', syncModelChoice);
   $('install-local-voice').addEventListener('click', async () => { const result = await window.jarvis.setupLocalVoice(); showToast(result.message, 5000); });
   $('open-voice-diagnostics').addEventListener('click', openVoiceDiagnostics);
   $('close-diagnostics').addEventListener('click', () => { finishWakeTest(false); $('voice-diagnostics-modal').close(); });
@@ -2717,7 +2799,7 @@ function bindEvents() {
     await window.jarvis.writeClipboard(lines.join('\n'));
     showToast('Diagnostic report copied. Paste it anywhere.');
   });
-  $('connect-ollama').addEventListener('click', connectOllama);
+  $('connect-ollama').addEventListener('click', () => connectOllama({ thorough: true, model: $('setting-ollama-model').value.trim() }));
   $('connect-openai').addEventListener('click', connectOpenAI);
   $('remove-openai').addEventListener('click', async () => {
     const result = await window.jarvis.removeOpenAIKey();
@@ -2877,14 +2959,15 @@ function bindEvents() {
     if (speaking || currentSpeech || document.body.classList.contains('busy')) interruptJarvis();
     else if (explorerOpen) closeFileExplorer();
   });
+  window.jarvis.onAIBrain(({ brain }) => setCoreState('processing', brain === 'cloud' ? 'ASKING THE CLOUD BRAIN' : 'ASKING OLLAMA'));
   window.jarvis.onAIStream(({ piece }) => {
     state.streamBuffer = (state.streamBuffer || '') + piece;
-    setResponse(state.streamBuffer);
+    setResponse(state.streamBuffer, { terminal: false });
     setCoreState('speaking', 'LOCAL MODEL RESPONDING');
   });
   window.jarvis.onAIStreamReset(() => {
     state.streamBuffer = '';
-    setResponse('Working with local tools…');
+    setResponse('Working with local tools…', { terminal: false });
   });
   window.jarvis.onVoiceSetupProgress(({ line }) => {
     $('diag-repair').disabled = true;

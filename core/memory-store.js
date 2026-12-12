@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { keyWords, matchScore } = require('./match-words');
+const { keyWords, matchScore, exactMatches } = require('./match-words');
 
 class MemoryStore {
   constructor(userDataPath) {
@@ -23,12 +23,14 @@ class MemoryStore {
     fs.writeFileSync(this.filePath, JSON.stringify(this.items, null, 2), 'utf8');
   }
 
-  add(text, project = 'general') {
+  // keptFrom: see core/kept-from.js.
+  add(text, project = 'general', keptFrom = '') {
     const item = {
       id: crypto.randomUUID(),
       text: String(text).trim(),
       project,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      ...(keptFrom ? { keptFrom } : {})
     };
     this.items.unshift(item);
     this.items = this.items.slice(0, 1000);
@@ -78,7 +80,8 @@ class MemoryStore {
         id: crypto.randomUUID(),
         text,
         project: item.project || 'general',
-        createdAt: item.createdAt || new Date().toISOString()
+        createdAt: item.createdAt || new Date().toISOString(),
+        ...(item.keptFrom ? { keptFrom: item.keptFrom } : {})
       });
       existing.add(text);
       added += 1;
@@ -94,7 +97,8 @@ class MemoryStore {
     if (!words.length) return null;
     const match = this.items
       .map((item) => ({ item, score: matchScore(words, item.text) }))
-      .filter((entry) => entry.score * 2 >= words.length && entry.score > 0)
+      // A shared start alone ("car" in "Card") is not enough to delete for good.
+      .filter((entry) => entry.score * 2 >= words.length && entry.score > 0 && exactMatches(words, entry.item.text) > 0)
       .sort((a, b) => b.score - a.score)[0]?.item;
     if (!match) return null;
     this.remove(match.id);
