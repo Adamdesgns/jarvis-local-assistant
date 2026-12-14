@@ -112,7 +112,7 @@ test('a search that ran out of time says so', async (t) => {
 
 test('a search that finished says nothing about time', async (t) => {
   const d = desk(t, ['a.txt', 'b.txt']);
-  assert.equal((await d.tools.searchFiles('txt')).stoppedEarly, undefined);
+  assert.equal((await d.tools.searchFiles('txt')).stoppedEarly, false);
   assert.doesNotMatch((await d.router.handle('find txt')).response, /ran out of time/);
 });
 
@@ -140,7 +140,7 @@ test('a search that stopped early still acts on the exact name', async (t) => {
   await file.router.handle('delete aaa invoice.txt');
   assert.deepEqual(file.acted, [['trashItem', 'aaa invoice.txt']]);
   const folder = desk(t, ['album/', ...MANY], { stopAfter: 3 });
-  await folder.router.handle('move my album folder to documents');
+  await folder.router.handle('move album to documents');
   assert.deepEqual(folder.acted, [['moveItem', 'album']]);
 });
 
@@ -163,4 +163,106 @@ test('searching inside documents says when it stopped, and is logged', async (t)
   const d = desk(t, MANY, { stopAfter: 5 });
   assert.match((await d.router.handle('search inside documents for warranty')).response, /I stopped before checking every document, so there may be more\.$/);
   assert.match(d.logged[0].command, /^Searched for “warranty”: \d+ matches in \d+ documents, stopped early$/);
+});
+
+// [files, request, what may be acted on]. An empty answer means "ask, or say it
+// isn't there". Every one of these once picked a wrong file, or could have.
+const ACTS = [
+  [['my report.pdf', 'report.pdf'], 'delete my report.pdf', 'my report.pdf'],
+  [['my report.pdf', 'report.pdf'], 'move my report.pdf to documents', 'my report.pdf'],
+  [['the plan.docx', 'plan.docx'], 'rename the plan.docx to x.docx', 'the plan.docx'],
+  [['document final.pdf', 'final.pdf'], 'delete document final.pdf', 'document final.pdf'],
+  [['report.pdf'], 'delete my report.pdf', 'report.pdf'],
+  [['latest report.pdf', 'report.pdf'], 'delete latest report.pdf', 'latest report.pdf'],
+  [['latest-report.pdf', 'old-report.pdf'], 'rename latest-report.pdf to x.pdf', 'latest-report.pdf'],
+  [['old-docs/report.pdf', 'other/report.pdf'], 'delete docs/report.pdf', ''],
+  [['web/report.pdf', 'other/report.pdf'], 'delete b/report.pdf', ''],
+  [['docs/report.pdf', 'other/report.pdf'], 'delete docs/report.pdf', 'report.pdf'],
+  [['budget.xlsx', 'budget plan.docx'], 'delete budget plan.xlsx', ''],
+  [['trip photos.pdf', 'trip report.docx'], 'delete trip report.pdf', ''],
+  [['data.pdf'], 'delete a.pdf', ''],
+  [['readme.txt'], 'delete me.txt', ''],
+  [['report.docx'], "delete 'report.pdf'", ''],
+  [['report.docx'], 'delete ‘report.pdf’', ''],
+  [['report.docx'], 'delete (report.pdf)', ''],
+  [['notes.txt'], 'delete notes.bak', ''],
+  [['main.py'], 'delete main.rs', ''],
+  [['next.jsx'], 'delete next.js', ''],
+  [['notes.bak', 'notes.txt'], 'delete notes.bak', 'notes.bak'],
+  [["boys' trip.txt", 'trip.txt'], "delete boys' trip.txt", "boys' trip.txt"],
+  [['report (1).pdf', 'report.pdf'], 'delete report (1).pdf', 'report (1).pdf'],
+  [['tax 2024/', 'tax 2024.pdf'], 'delete tax 2024', '']
+];
+for (const [files, ask, wanted] of ACTS) {
+  test(`"${ask}" with ${files.join(' and ')}: ${wanted || 'nothing is touched'}`, async (t) => {
+    const d = desk(t, files);
+    const result = await d.router.handle(ask);
+    assert.deepEqual(d.acted.map((item) => item[1]), wanted ? [wanted] : [], result.response);
+    if (!wanted) assert.equal(result.success, false);
+  });
+}
+
+test('after an early stop, only the name exactly as written is acted on', async (t) => {
+  const late = async (files, ask) => {
+    const d = desk(t, [...files, ...MANY], { stopAfter: 3 });
+    const result = await d.router.handle(ask);
+    return { acted: d.acted.map((item) => item[1]), says: result.response };
+  };
+  assert.deepEqual((await late(['a/report.pdf'], 'move latest report.pdf to documents')).acted, []);
+  assert.deepEqual((await late(['invoice/'], 'delete the invoice file')).acted, []);
+  assert.deepEqual((await late(['Möller/'], 'move Müller folder to documents')).acted, []);
+  assert.deepEqual((await late(['Makefile'], 'delete Makefile')).acted, ['Makefile']);
+  assert.deepEqual((await late(['my report.pdf'], 'delete my report.pdf')).acted, ['my report.pdf']);
+});
+
+test('the right name with another ending is offered, never opened', async (t) => {
+  for (const [file, ask] of [['budget.xlsx', 'find budget.xls'], ['photo.jpeg', 'find photo.jpg'], ['index.html', 'open index.htm']]) {
+    const d = desk(t, [file]);
+    const result = await d.router.handle(ask);
+    assert.match(result.response, /couldn’t find .* found that name with a different ending/, ask);
+    assert.deepEqual(result.files.map((item) => item.name), [file]);
+    assert.deepEqual(d.opened, []);
+  }
+  const d = desk(t, ['notes.docx']);
+  assert.match((await d.router.handle('read notes.doc')).response, /Which one should I read/);
+});
+
+test('quotes around a missing file name do not bring every .txt back', async (t) => {
+  const d = desk(t, MANY);
+  assert.deepEqual(await d.names("'pageHash.txt'"), []);
+});
+
+test('"latest" still means the newest', async (t) => {
+  const d = desk(t, ['report a.pdf', 'report b.pdf']);
+  const old = new Date(Date.now() - 1e8);
+  fs.utimesSync(path.join(d.root, 'report b.pdf'), old, old);
+  await d.router.handle('find latest report');
+  assert.deepEqual(d.opened, ['report a.pdf']);
+});
+
+test('opening a file after an early stop says so too', async (t) => {
+  const d = desk(t, ['aaa invoice.txt', ...MANY], { stopAfter: 3 });
+  assert.match((await d.router.handle('find invoice')).response, /^Found it\. Opening aaa invoice\.txt\. I ran out of time/);
+  const none = desk(t, MANY, { stopAfter: 3 });
+  assert.match((await none.router.handle('open unicorns')).response, /couldn’t find a file.*it could still be there/);
+});
+
+test('a phone is told about an early stop as well', async (t) => {
+  const d = desk(t, ['aaa budget.txt', ...MANY], { stopAfter: 3 });
+  assert.match((await d.router.handle('read budget', 'general', { remote: true })).response, /ran out of time/);
+});
+
+test('the document limit is mentioned only when a document was left out', async (t) => {
+  const full = Array.from({ length: 160 }, (_, i) => `doc-${String(i).padStart(3, '0')}.txt`);
+  const all = desk(t, [...full, 'zz.jpg', 'zzz/']);
+  assert.equal((await all.documents.searchContents('unicorn')).stoppedEarly, undefined);
+  const over = desk(t, [...full, 'zz.txt']);
+  assert.equal((await over.documents.searchContents('unicorn')).stoppedEarly, true);
+  assert.match((await over.router.handle('ask my documents about unicorn')).response, /stopped before checking every document, so it could still be there/);
+});
+
+test('a document search with no letters to look for is still logged', async (t) => {
+  const d = desk(t, ['a.txt']);
+  await d.documents.searchContents('日本');
+  assert.equal(d.logged.length, 1);
 });

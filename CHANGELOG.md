@@ -5,15 +5,17 @@
 ### Fixed — finding a file by its full name
 - "Find pageHash.txt" now looks for that file. Before, the "txt" part matched
   every text file on the PC and buried the one you wanted.
-- The ending you type has to match. "Delete report.pdf" can no longer pick
+- Give a full file name to delete, move, copy, or rename, and he acts on that
+  file or leaves everything alone. "Delete report.pdf" can no longer pick
   report.docx because it was the closest thing there.
+- If only the ending is different, he shows you the file instead of opening it.
 
 ### Fixed — searches that stopped early kept quiet about it
 - JARVIS gives a file search 15 seconds. If he runs out of time he now says so,
   instead of telling you the file isn't there. Searching inside documents does
   the same.
 - When a search stops early, he won't delete, move, copy, or rename anything
-  unless you gave the exact name.
+  unless you gave its name exactly as it's written.
 
 ### New — searches in the activity list
 - Every file search leaves a line: what he looked for, how many matches, and how

@@ -8,7 +8,7 @@ const { matchWorkspace } = require('../src/workspaces');
 const { asksForFile } = require('./file-pick');
 const { parseFolderRequest, parseSearchRequest } = require('./folder-requests');
 const brainWords = require('../src/brain-words');
-const { markStopped, stoppedNote } = require('./search-notes');
+const { LATEST, markStopped, stoppedNote, onlyAGuess } = require('./search-notes');
 
 // What Local Core does on its own, with no AI model involved.
 const LOCAL_CORE_LIST = [
@@ -70,11 +70,9 @@ function parseDueDate(text) {
   return due.toISOString();
 }
 
-// The search stopped early and the best match isn't the exact name asked for,
-// so the real one may not have been reached. Good enough to show, never to
-// move or delete.
-function onlyAGuess(matches) {
-  return Boolean(matches.stoppedEarly) && matches[0]?.exactName !== true;
+function possible(files, query) {
+  if (files.otherEnding) return `I couldn’t find “${query}”, but I found that name with a different ending.`;
+  return `I found ${count(files.length, 'possible match', 'possible matches')}.`;
 }
 
 function detectProject(text, projects) {
@@ -543,7 +541,7 @@ class CommandRouter {
       const question = match[1] || match[2];
       const passages = await this.documents.gatherPassages(question);
       if (!passages.length) {
-        result = this.#result(`I couldn’t find anything about “${question}” in your approved documents.`, 'documents', { files: [] });
+        result = this.#result(`I couldn’t find anything about “${question}” in your approved documents.${stoppedNote(passages.stoppedEarly, 0, 'document')}`, 'documents', { files: [] });
       } else {
         const aiResult = await this.#brain(stream).answerFromDocuments(question, passages, { project, onChunk: stream.onChunk, onReset: stream.onReset, unattended: stream.unattended === true });
         // Turn the cited passages into clickable file rows the user can open.
@@ -553,7 +551,7 @@ class CommandRouter {
         const legend = (aiResult.sources || [])
           .map((s) => `[${s.n}] ${s.name}${s.page ? ` (p.${s.page})` : s.section ? ` (section ${s.section})` : ''}`)
           .join('  ·  ');
-        const answerText = aiResult.ok === false ? aiResult.text : `${aiResult.text}\n\nSources: ${legend}`;
+        const answerText = aiResult.ok === false ? aiResult.text : `${aiResult.text}\n\nSources: ${legend}${passages.stoppedEarly ? `\n\n${stoppedNote(true, passages.length, 'document').trim()}` : ''}`;
         result = this.#result(answerText, aiResult.ok !== false ? 'documents' : aiResult.source, {
           files, query: question, sources: aiResult.sources, brain: aiResult.source, detail: aiResult.detail, success: aiResult.ok !== false
         });
@@ -711,7 +709,7 @@ class CommandRouter {
       } else {
         const top = files[0];
         const second = files[1];
-        const confident = files.length === 1 || top.score >= (second?.score || 0) + 3 || /\b(latest|newest|most recent)\b/i.test(query);
+        const confident = !files.otherEnding && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(query.toLowerCase()));
         if (confident) {
           if (stream.unattended) {
             result = this.#result(`Opening files needs you at the desk, sir — I've left it for you.`, 'files', { files, query, success: false });
@@ -720,7 +718,7 @@ class CommandRouter {
             result = this.#result(`Found it. Opening ${top.name}.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query, openedFile: top, success: opened.ok });
           }
         } else {
-          result = this.#result(`I found ${files.length} possible matches. Choose the one you want.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query, needsChoice: true });
+          result = this.#result(`${possible(files, query)} Choose the one you want.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query, needsChoice: true });
         }
       }
     } else if (/^(?:open|show)\s+(?:jarvis\s+)?settings$/i.test(text)) {
@@ -744,12 +742,12 @@ class CommandRouter {
           } else {
             const top = files[0];
             const second = files[1];
-            const confident = files.length === 1 || top.score >= (second?.score || 0) + 3 || /\b(latest|newest|most recent)\b/i.test(target);
+            const confident = !files.otherEnding && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(target.toLowerCase()));
             if (confident) {
               const opened = await this.tools.openPath(top.path);
               result = this.#result(`Found it. Opening ${top.name}.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query: target, openedFile: top, success: opened.ok });
             } else {
-              result = this.#result(`I found ${files.length} possible matches. Choose the one you want.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query: target, needsChoice: true });
+              result = this.#result(`${possible(files, target)} Choose the one you want.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query: target, needsChoice: true });
             }
           }
         }
@@ -817,7 +815,7 @@ class CommandRouter {
     }
     const found = matches.length === 1 ? 'I found 1 file' : `I found ${matches.length} files`;
     if (stream.remote) {
-      return this.#result(`${found}. I only read a file you pick: choose it at the desk, or ask again with its full name.`, 'documents', { success: false });
+      return this.#result(`${found}. I only read a file you pick: choose it at the desk, or ask again with its full name.${stoppedNote(matches.stoppedEarly, matches.length)}`, 'documents', { success: false });
     }
     const files = matches.slice(0, 30);
     // The brain that was asked reads whichever is clicked.
@@ -912,7 +910,10 @@ class CommandRouter {
   }
 
   #leftAlone(query, matches) {
-    return this.#result(`I ran out of time before checking every folder, so I can't be sure which one you mean by “${query}.” I left everything alone. Ask me again with its full name.`, 'documents', {
+    const why = matches.stoppedEarly
+      ? `I ran out of time before checking every folder, so I can't be sure which one you mean by “${query}.” I left everything alone. Ask me again with its full name, exactly as it's written.`
+      : `I couldn't find “${query},” so I left everything alone. These are the closest names.`;
+    return this.#result(why, 'documents', {
       files: matches.slice(0, 5), query, success: false
     });
   }

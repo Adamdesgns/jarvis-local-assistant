@@ -301,35 +301,39 @@ class DocumentService {
       }
     }
     passages.sort((a, b) => b.score - a.score);
-    return passages.slice(0, maxPassages);
+    return markStopped(passages.slice(0, maxPassages), files.stoppedEarly);
   }
 
   async searchContents(query, maxResults = 25) {
     const terms = String(query).toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 1);
-    if (!terms.length) return [];
+    if (!terms.length) {
+      logSearch(this.log, { query, roots: this.approvedRoots(), found: 0, checked: 0, what: 'document' });
+      return [];
+    }
     const results = [];
     const deadline = this.now() + 30000;
     let checked = 0;
     let stoppedEarly = false;
     let more = false;
-    // Opening documents is slow, so there is a limit on how many as well.
-    const atLimit = () => {
-      if (this.now() > deadline || checked >= 160) stoppedEarly = true;
+    const outOfTime = () => {
+      if (this.now() > deadline) stoppedEarly = true;
       return stoppedEarly;
     };
 
     const walk = async (directory, depth = 0) => {
-      if (depth > 8 || atLimit()) return;
+      if (depth > 8 || outOfTime()) return;
       let entries;
       try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); } catch { return; }
       for (const entry of entries) {
-        if (atLimit()) return;
+        if (outOfTime()) return;
         if (entry.isDirectory()) {
           if (!SKIP_DIRECTORIES.has(entry.name)) await walk(path.join(directory, entry.name), depth + 1);
           continue;
         }
         const filePath = path.join(directory, entry.name);
         if (!this.supports(filePath)) continue;
+        // Opening documents is slow, so there is a limit on how many as well.
+        if (checked >= 160) { stoppedEarly = true; return; }
         checked += 1;
         if (checked % 5 === 0) this.emit('files:progress', { directory, scannedFolders: 0, scannedItems: checked, matches: results.length });
         try {
