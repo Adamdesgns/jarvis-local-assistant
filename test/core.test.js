@@ -76,18 +76,22 @@ test('opening a file records it in recent files, folders are not recorded', asyn
     const filePath = path.join(dir, 'report.pdf');
     fs.writeFileSync(filePath, 'x');
     let saved = {};
+    const launched = [];
     const svc = new ToolService({
       config: {
         getSettings: () => ({ recentFiles: saved.recentFiles || [] }),
         updateSettings: (patch) => { saved = { ...saved, ...patch }; }
       },
       shell: { openPath: async () => '' },
-      app: null
+      app: null,
+      // Without this, every test run opened a real File Explorer window.
+      launchProcess: (command) => { launched.push(command); return { once() {}, unref() {} }; }
     });
     await svc.openPath(filePath);
     await svc.openPath(dir);
     assert.equal(saved.recentFiles.length, 1);
     assert.equal(saved.recentFiles[0].name, 'report.pdf');
+    if (process.platform === 'win32') assert.deepEqual(launched, ['explorer.exe']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
