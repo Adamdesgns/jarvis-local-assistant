@@ -155,6 +155,8 @@ class ConfigStore {
       // Screen driving (slice 2) — its own switch, off by default, so reading
       // can be on while the hands stay off.
       'screenDriveEnabled',
+      // Web search for the local brain, through SearXNG — off by default.
+      'webSearchEnabled', 'webSearchAddress',
       // The look: orb soul/color picker, window glass. These applied live but
       // silently reset on save until test/settings-persistence.test.js began
       // asserting every key the settings dialog sends actually persists.

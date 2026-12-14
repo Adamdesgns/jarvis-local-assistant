@@ -1,8 +1,9 @@
 const { toolSpecs, executeToolCall } = require('./tool-registry');
 const { onlyPickedFiles } = require('./file-pick');
 const { runAgent } = require('./agent-loop');
-const { aboutFiles, isFileTool, checkedAnswer } = require('./file-claims');
+const { aboutFiles, isFileTool, checkedAnswer, checkedWebAnswer } = require('./file-claims');
 const { maySee } = require('./kept-from');
+const { WEB_SEARCH_TOOL, USE_WEB, NO_WEB, NO_WEB_MODEL, maySearchWeb, onlyOneThing, searchWords, searchWeb, webMessages, sourcesUnder } = require('./web-search');
 const { pickModel, explainOllamaError } = require('./ollama-service');
 const { normalizeOllama, normalizeAnthropic, anthropicTools, OpenAIResponsesSession } = require('./brain-adapters');
 
@@ -99,7 +100,7 @@ class AIService {
     const tools = (this.registry || []).filter((tool) => !(context.noFileReading === true && tool.name === 'read_file'));
     const registry = onlyPickedFiles(tools.map((tool) => ({ ...tool, execute: (args) => tool.execute(args, asker) })), text);
     if (context.unattended === true) return registry.filter((tool) => tool.unattendedSafe === true);
-    return registry;
+    return maySearchWeb(this.config.getSettings(), context) ? [...registry, WEB_SEARCH_TOOL] : registry;
   }
 
   // Cloud calls report their token usage to whoever is paying attention —
@@ -142,6 +143,7 @@ class AIService {
       '- Today\'s date (from your tools) is not your knowledge cutoff. Your training data ends earlier, and you do not know exactly when. If asked, say that, and say recent events may be missing.',
       '- Never claim a computer action happened unless a tool result in this conversation confirms it. Report failures as failures, not maybes.',
       '- Prefer checking over guessing: use your tools to look at the real task list, notes, or files before describing them.',
+      maySearchWeb(settings, context) ? USE_WEB : context.webSearch === 'not this time' ? NO_WEB : '',
       '- Files: name a file or folder only if a tool returned it to you in this conversation. Use list_folder to see what is in a folder and search_files to find a file by name. If a tool returned nothing, say you found nothing.',
       '- Do what the request implies without asking permission for reversible steps. Ask a question only when genuinely blocked on a choice only he can make.',
       '- File work he asks for happens directly: moving, copying, renaming and organizing inside his approved folders need no confirmation. You hold no file-mutation tools yourself, though — for phrasings that need one, tell him the exact command to say, like "move <file> to <folder>" or "delete <file>", and JARVIS carries it out.',
@@ -528,7 +530,24 @@ class AIService {
       const held = (sent) => !context.untrustedContent && (aboutFiles(text) || sent.some((m) => m.role === 'tool' && isFileTool(m.name)));
       const adapter = { chat: (sent, specs, opts) => this.#ollamaChat(model, sent, specs, opts, controller, held(sent) ? unchecked : context) };
       const messages = this.#initialMessages(text, { ...context, model });
-      const { text: raw, usedTools } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep });
+      const { text: raw, usedTools, passedOn } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep, onlyOneThing: onlyOneThing(text) });
+      if (passedOn.length) {
+        // Whatever else he asked for in the same message goes first.
+        const others = usedTools.some((name) => name !== WEB_SEARCH_TOOL.name);
+        const failed = messages.some((m) => m.role === 'tool' && m.name !== WEB_SEARCH_TOOL.name && /^\{"ok":false/.test(m.content));
+        const rest = raw && !/^\W*none\W*$/i.test(raw) ? this.#checked(raw, text, messages, usedTools, context)
+          : !others ? '' : failed ? 'Something else you asked for there didn’t work.' : 'I did the rest of that too.';
+        const query = searchWords(passedOn.map((call) => call.arguments?.query), text);
+        if (!query && !rest) return await this.#ollamaAgent(text, { ...context, webSearch: 'not this time' });
+        const web = query ? await this.#webAnswer(text, query, context, model, controller) : { ok: true, text: 'I didn’t search the web. Ask for that part again in one short sentence.' };
+        this.#remember(context, text, [rest, web.noted].filter(Boolean).join('\n\n') || web.text);
+        this.onLocalBrain({ ok: true, model });
+        return {
+          ok: web.ok, source: 'ollama', usedTools, model,
+          text: [rest, web.text].filter(Boolean).join('\n\n'),
+          ...(web.say ? { say: [rest, web.say].filter(Boolean).join('\n\n') } : {})
+        };
+      }
       if (!raw) throw Object.assign(new Error('The local model returned no text.'), { empty: true });
       const answer = this.#checked(raw, text, messages, usedTools, context);
       if (!context.systemOverride) this.#remember(context, text, answer);
@@ -540,6 +559,25 @@ class AIService {
       error.model = model;
       throw error;
     } finally { clearTimeout(timeout); }
+  }
+
+  // The part of a request that needs the web (core/web-search.js). The results
+  // are read by a request with no tools, notes or conversation. They are not
+  // remembered either: the next question would put them back beside the tools.
+  // `noted` is what is remembered instead.
+  async #webAnswer(text, query, context, model, controller) {
+    const settings = this.config.getSettings();
+    context.onStep?.({ index: 0, tool: WEB_SEARCH_TOOL.name, args: { query } });
+    const found = await searchWeb(query, { address: settings.webSearchAddress, signal: controller.signal });
+    if (!found.ok) return { ok: false, text: `${found.message} I was looking up “${query}”.`, noted: `(The web search for “${query}” didn't work.)` };
+    const noted = `(Answered from a web search for “${query}”.)`;
+    if (!found.results.length) return { ok: true, text: `I searched the web for “${query}” and found nothing.`, noted };
+    const messages = webMessages({ question: text, query, results: found.results, name: settings.assistantName });
+    // Checked before it is shown, so it isn't streamed.
+    const turn = await this.#ollamaChat(model, messages, [], { stream: true }, controller, { ...context, onChunk: undefined, onReset: undefined });
+    const raw = String(turn.text || '').trim();
+    const answer = raw ? checkedWebAnswer(raw, text) : 'The AI model came back with no answer, but here is what the search found.';
+    return { ok: Boolean(raw), text: sourcesUnder(answer, query, found.results), say: answer, noted };
   }
 
   async #ollamaChat(model, messages, specs, opts, controller, context) {
@@ -560,7 +598,7 @@ class AIService {
       let detail = '';
       try { detail = (await response.json())?.error; } catch {}
       // Some models can talk but not use tools. Talking is better than nothing.
-      if (specs?.length && /does not support tools/i.test(detail || '')) return this.#ollamaChat(model, messages, [], opts, controller, context);
+      if (specs?.length && /does not support tools/i.test(detail || '')) return this.#ollamaChat(model, messages.map((m) => (m.role === 'system' ? { ...m, content: m.content.replace(USE_WEB, NO_WEB_MODEL) } : m)), [], opts, controller, context);
       throw new Error(detail || `Local model returned ${response.status}.`);
     }
     const streaming = Boolean(opts && opts.stream && typeof context.onChunk === 'function');
@@ -682,8 +720,10 @@ class AIService {
     const mode = context.forceMode || settings.aiMode || 'local';
     const cloudAgent = async () => {
       const provider = this.cloudProvider();
-      if (provider === 'anthropic') return this.#anthropicAgent(text, context);
-      if (provider === 'openai') return this.#openaiAgent(text, context);
+      // Whatever the caller said, this is the cloud asking.
+      const asCloud = { ...context, reader: 'cloud' };
+      if (provider === 'anthropic') return this.#anthropicAgent(text, asCloud);
+      if (provider === 'openai') return this.#openaiAgent(text, asCloud);
       throw new Error('No Cloud Brain key is saved. Add a Claude or OpenAI key in Settings.');
     };
     if (mode === 'cloud') {

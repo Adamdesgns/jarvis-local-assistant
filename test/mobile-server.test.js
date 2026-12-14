@@ -63,6 +63,25 @@ test('api requires auth except pairing; chat routes through the router', async (
   assert.deepEqual(asked, ['status report']);
 });
 
+test('the phone is told what to read aloud when that is less than the reply', async () => {
+  const auth = new MobileAuth({ now: () => 0 });
+  const answers = [{ response: 'Five dollars.\n\n- https://example.com', say: 'Five dollars.' }, { response: 'Aye.' }];
+  const server = new MobileServer({
+    auth, router: { handle: async () => answers.shift() },
+    transcribe: async () => 'unused', config: { getSettings: () => ({}) }, staticDir: __dirname
+  });
+  const pair = fakeRes();
+  await server.handleRequest(jsonReq('POST', '/api/pair', { code: auth.startPairing().code, name: 'iPhone' }), pair);
+  const { key } = JSON.parse(pair.body);
+  const ask = async () => {
+    const res = fakeRes();
+    await server.handleRequest(jsonReq('POST', '/api/chat', { text: 'copper' }, { authorization: `Bearer ${key}` }), res);
+    return JSON.parse(res.body);
+  };
+  assert.deepEqual(await ask(), { reply: 'Five dollars.\n\n- https://example.com', say: 'Five dollars.' });
+  assert.deepEqual(await ask(), { reply: 'Aye.' });
+});
+
 test('voice endpoint transcribes then chats, and /api/last replays the reply', async () => {
   const auth = new MobileAuth({ now: () => 0 });
   const { code } = auth.startPairing();

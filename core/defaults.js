@@ -29,6 +29,8 @@ const DEFAULT_SETTINGS = {
   screenControlEnabled: false,
   screenControlAllowlist: ['explorer', 'notepad'],
   screenDriveEnabled: false,
+  webSearchEnabled: false,
+  webSearchAddress: 'http://localhost:8081',
   mobileEnabled: false,
   mobilePort: 27183,
   mobilePublicUrl: '',

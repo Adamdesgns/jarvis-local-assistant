@@ -114,11 +114,11 @@ async function send(text, { spoken = false } = {}) {
     if (!res.ok || !out.reply) {
       return renderError(out.error || 'JARVIS hit a snag — try that again.');
     }
-    renderReply(out.reply, spoken);
+    renderReply(out.reply, spoken, out.say);
   } catch { document.getElementById('agent-status').hidden = true; show('offline'); }
 }
 
-function renderReply(reply, spoken) {
+function renderReply(reply, spoken, say) {
   document.getElementById('agent-status').hidden = true;
   if (!reply) return;
   // A duplicate reply (e.g. the SSE copy arriving before the POST response)
@@ -129,7 +129,7 @@ function renderReply(reply, spoken) {
     lastRendered = reply;
     bubble('jarvis', reply);
   }
-  if (spoken) speak(reply);
+  if (spoken) speak(say || reply);
 }
 
 function connectEvents() {
@@ -201,7 +201,7 @@ micBtn.addEventListener('pointerdown', async (e) => {
           return renderError(out.error || 'JARVIS hit a snag — try that again.', { spoken: true });
         }
         bubble('you', out.transcript);
-        renderReply(out.reply, true);
+        renderReply(out.reply, true, out.say);
       } catch { document.getElementById('agent-status').hidden = true; show('offline'); }
     };
     recorder.start();
