@@ -89,6 +89,13 @@ they are all spelled out.
   themselves are not uploaded — only the relevant text.
 - **Local Brain.** Ollama runs on your own machine at `127.0.0.1:11434`.
   Conversation text sent to it does not leave the PC.
+- **Web Search (optional, off by default).** The Local Brain can look things up
+  through **SearXNG**, a search tool you install and run on this PC. JARVIS talks
+  only to SearXNG; SearXNG passes the search on to outside search engines. Only
+  words from the message you just sent are searched, never your notes, tasks,
+  files, or earlier conversation, and the full answer shows what was searched. A
+  request that starts with "ollama:" never searches, and neither do scheduled
+  tasks.
 - **Cameras (optional).** Cloud cameras talk to their makers' servers, because
   that is the only way they work:
   - **Ring** — your sign-in produces a token that JARVIS keeps; live view sends

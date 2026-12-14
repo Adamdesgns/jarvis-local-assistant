@@ -150,6 +150,7 @@ function summarizeAgentStep(step) {
     case 'read_file': return `Reading ${args.path ? path.basename(String(args.path)) : 'a file'}…`;
     case 'add_task': return `Adding task${args.title ? `: “${args.title}”` : ''}…`;
     case 'remember_note': return 'Saving a note…';
+    case 'web_search': return `Searching the web for “${args.query}”…`;
     case 'search_memory': return 'Searching your notes…';
     case 'list_open_tasks': return 'Checking your tasks…';
     case 'open_application': return `Opening ${args.name || 'an app'}…`;
@@ -1570,8 +1571,8 @@ app.whenReady().then(async () => {
   currentSkin = config.getSettings().skin || 'classic';
   memory = new MemoryStore(app.getPath('userData'));
   tasks = new TaskStore(app.getPath('userData'));
-  tools = new ToolService({ config, shell, app, emit: sendEverywhere });
-  documents = new DocumentService({ config, shell, emit: sendEverywhere });
+  tools = new ToolService({ config, shell, app, emit: sendEverywhere, log });
+  documents = new DocumentService({ config, shell, emit: sendEverywhere, log });
   // getCameras/getAi are lazy getters: `cameras` isn't constructed until
   // below, and `ai` cannot be passed to its own registry before `new
   // AIService(...)` returns. Both closures resolve once the module-level

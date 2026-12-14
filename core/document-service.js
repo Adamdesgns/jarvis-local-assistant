@@ -6,6 +6,7 @@ const AdmZip = require('adm-zip');
 const { XMLParser } = require('fast-xml-parser');
 const { matchWorkspace } = require('../src/workspaces');
 const places = require('./known-folders');
+const { markStopped, logSearch } = require('./search-notes');
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.log', '.js', '.ts', '.html', '.css', '.xml', '.yaml', '.yml']);
 const DOCUMENT_EXTENSIONS = new Set([...TEXT_EXTENSIONS, '.pdf', '.docx', '.xlsx']);
@@ -126,11 +127,13 @@ function readXlsx(filePath) {
 }
 
 class DocumentService {
-  constructor({ config, shell, emit, knownFolder }) {
+  constructor({ config, shell, emit, knownFolder, log, now }) {
     this.config = config;
     this.shell = shell;
     this.knownFolder = knownFolder || places.knownFolder;
     this.emit = emit || (() => {});
+    this.log = log;
+    this.now = now || Date.now;
   }
 
   approvedRoots() {
@@ -298,28 +301,39 @@ class DocumentService {
       }
     }
     passages.sort((a, b) => b.score - a.score);
-    return passages.slice(0, maxPassages);
+    return markStopped(passages.slice(0, maxPassages), files.stoppedEarly);
   }
 
   async searchContents(query, maxResults = 25) {
     const terms = String(query).toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 1);
-    if (!terms.length) return [];
+    if (!terms.length) {
+      logSearch(this.log, { query, roots: this.approvedRoots(), found: 0, checked: 0, what: 'document' });
+      return [];
+    }
     const results = [];
-    const deadline = Date.now() + 30000;
+    const deadline = this.now() + 30000;
     let checked = 0;
+    let stoppedEarly = false;
+    let more = false;
+    const outOfTime = () => {
+      if (this.now() > deadline) stoppedEarly = true;
+      return stoppedEarly;
+    };
 
     const walk = async (directory, depth = 0) => {
-      if (Date.now() > deadline || depth > 8 || checked >= 160) return;
+      if (depth > 8 || outOfTime()) return;
       let entries;
       try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); } catch { return; }
       for (const entry of entries) {
-        if (Date.now() > deadline || checked >= 160) return;
+        if (outOfTime()) return;
         if (entry.isDirectory()) {
           if (!SKIP_DIRECTORIES.has(entry.name)) await walk(path.join(directory, entry.name), depth + 1);
           continue;
         }
         const filePath = path.join(directory, entry.name);
         if (!this.supports(filePath)) continue;
+        // Opening documents is slow, so there is a limit on how many as well.
+        if (checked >= 160) { stoppedEarly = true; return; }
         checked += 1;
         if (checked % 5 === 0) this.emit('files:progress', { directory, scannedFolders: 0, scannedItems: checked, matches: results.length });
         try {
@@ -335,6 +349,7 @@ class DocumentService {
             snippet: document.text.slice(start, start + 320).replace(/\s+/g, ' ')
           });
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt) - new Date(a.modifiedAt));
+          if (results.length > maxResults) more = true;
           if (results.length > maxResults * 2) results.length = maxResults;
         } catch {}
       }
@@ -342,8 +357,9 @@ class DocumentService {
 
     this.emit('files:start', { query: `inside documents: ${query}`, roots: this.approvedRoots() });
     for (const root of this.approvedRoots()) await walk(root);
-    const finalResults = results.slice(0, maxResults);
+    const finalResults = markStopped(results.slice(0, maxResults), stoppedEarly);
     this.emit('files:complete', { query, files: finalResults, scannedFolders: 0, scannedItems: checked });
+    logSearch(this.log, { query, roots: this.approvedRoots(), found: finalResults.length, more, checked, what: 'document', stoppedEarly });
     return finalResults;
   }
 

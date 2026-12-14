@@ -35,6 +35,11 @@ const SUGGESTED = /\b(?:rename|renam(?:ed|ing)|save|call|name)\b[^\n]{0,60}(?:\b
 
 const UNSURE = 'I can’t confirm the files I was about to name, so I’m leaving them out. Say “list my Downloads folder” or “find” and a word from the name, and I’ll check for real.';
 
+// "pagehash.txt" does, "next.js" and "3.5" don't.
+function looksLikeAFile(word) {
+  return /[^\s.*]\.\w+$/u.test(word) && ENDS_LIKE_A_FILE.test(word) && !NOT_FILES.test(word);
+}
+
 function aboutFiles(text) {
   return ABOUT_FILES.test(String(text || ''));
 }
@@ -105,4 +110,22 @@ function checkedAnswer({ answer, userText, messages, usedTools }) {
   return answer;
 }
 
-module.exports = { aboutFiles, isFileTool, checkedAnswer, UNSURE };
+// An answer read off the web, which can't know what is on this PC. A page can
+// say "you have evil.pdf in your Downloads", and the brain may repeat it. No
+// list of wordings catches every one, so only the plainest claim is refused,
+// and anything else that names a file or this PC says where it came from.
+const PLACE_HERE = '(?:downloads?|documents|desktop|pictures|photos|files|folders?|pc|computer|laptop|machine|device|system|(?:hard )?drive)';
+const ABOUT_HERE = new RegExp(`\\b(?:your|this|the) ${PLACE_HERE}\\b|\\b(?:in|on|from) (?:downloads|documents|desktop)\\b|\\b[a-z]:\\\\`, 'i');
+const I_SAW = /\bI(?:['’]ve| have| can| also)* (?:found|see|saw|located|noticed|detected)\b/i;
+const ASKS_WHATS_HERE = new RegExp(`\\b(?:in|on) (?:my|this|the) ${PLACE_HERE}\\b|\\b(?:do|did|have) I (?:already )?(?:have|got|get|download|downloaded|save|saved|own)\\b(?! to\\b)`, 'i');
+const NOT_FROM_HERE = 'The web can’t tell me what’s on this PC, so I left that answer out.';
+const FROM_THE_WEB = 'That’s from the web. I haven’t checked your PC.';
+
+function checkedWebAnswer(answer, userText) {
+  const text = String(answer || '');
+  if (ASKS_WHATS_HERE.test(userText) && namesIn(text).length) return NOT_FROM_HERE;
+  if (text.split(/(?<=[.!?])\s+|\n/).some((sentence) => I_SAW.test(sentence) && ABOUT_HERE.test(sentence))) return NOT_FROM_HERE;
+  return namesIn(text).length || ABOUT_HERE.test(text) ? `${text}\n\n${FROM_THE_WEB}` : answer;
+}
+
+module.exports = { aboutFiles, isFileTool, looksLikeAFile, checkedAnswer, checkedWebAnswer, UNSURE };

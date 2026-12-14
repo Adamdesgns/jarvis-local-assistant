@@ -3,6 +3,10 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const appFinder = require('./app-finder');
 const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
+const { looksLikeAFile } = require('./file-claims');
+const { logSearch } = require('./search-notes');
+const places = require('./known-folders');
+const { LATEST, tidy, wordsOf, placeIn, hasFullName, readings, rankOf } = require('./file-names');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -10,6 +14,7 @@ const SKIP_DIRECTORIES = new Set([
 ]);
 const SEARCH_FILLER = new Set(['the', 'a', 'an', 'my', 'file', 'folder', 'document', 'please', 'for', 'me', 'called', 'named']);
 const EXTERNAL_OPEN_TIMEOUT_MS = 8000;
+const SEARCH_TIME_LIMIT_MS = 15000;
 
 // Processes JARVIS will never close, no matter what alias or casing a
 // request arrives in. explorer.exe IS the Windows shell (taskbar, Start
@@ -66,8 +71,13 @@ function fileInfo(fullPath, entry, stats) {
   };
 }
 
+function isInside(folder, target) {
+  const rest = path.relative(path.resolve(folder), path.resolve(target));
+  return rest !== '' && rest.split(path.sep)[0] !== '..' && !path.isAbsolute(rest);
+}
+
 class ToolService {
-  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform }) {
+  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform, log, now, knownFolder }) {
     this.config = config;
     this.shell = shell;
     this.app = app;
@@ -75,6 +85,9 @@ class ToolService {
     this.launchProcess = launchProcess || spawn;
     this.isInstalled = isInstalled || appFinder.isInstalled;
     this.platform = platform || process.platform;
+    this.log = log;
+    this.now = now || Date.now;
+    this.knownFolder = knownFolder || places.knownFolder;
   }
 
   setEmitter(emit) {
@@ -361,11 +374,36 @@ class ToolService {
     });
   }
 
+  // Is the file in the place that was named? "My downloads" is the real one,
+  // not a folder of that name in an old backup, and the file sits right in it.
+  // A workspace is everything inside it.
+  #isIn(place, fullPath, workspaces, up = 0) {
+    const same = (one, other) => path.relative(path.resolve(one), path.resolve(other)) === '';
+    let folder = path.dirname(fullPath);
+    for (let i = 0; i < up; i += 1) folder = path.dirname(folder);
+    const key = places.folderKey(place);
+    if (key) return same(folder, this.knownFolder(key));
+    if (workspaces.has(place)) return isInside(workspaces.get(place), fullPath);
+    return tidy(path.basename(folder)) === place;
+  }
+
   async searchFiles(query, maxResults = 60) {
-    const raw = normalize(query);
-    const wantsLatest = /\b(latest|newest|most recent)\b/.test(raw);
-    const cleaned = raw.replace(/\b(latest|newest|most recent)\b/g, '').trim();
-    const terms = cleaned.split(/[^a-z0-9]+/).filter((term) => term && !SEARCH_FILLER.has(term));
+    const said = tidy(query);
+    const wantsLatest = LATEST.test(said);
+    // "latest-trip" may be a name, but "latest" in it is too common to look for.
+    const cleaned = said.replace(/\b(?:latest|newest|most recent)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    // A name with an ending is a full file name, and means that one file.
+    const fullName = hasFullName(said);
+    // In "pagehash.txt" the ending says what KIND of file, so it is required of
+    // every match and is not a word to look for: as a word, it matched every
+    // .txt on the PC.
+    const endings = new Set();
+    const terms = wordsOf(cleaned).flatMap((word) => {
+      if (!looksLikeAFile(word)) return word.split(/[^a-z0-9]+/);
+      const ending = path.extname(word);
+      endings.add(ending);
+      return word.slice(0, -ending.length).split(/[^a-z0-9]+/);
+    }).filter((term) => term && !SEARCH_FILLER.has(term));
     const settings = this.config.getSettings();
     const roots = settings.searchRoots || [];
     const projectTerms = new Set(Object.keys(settings.projects || {}).flatMap((name) => name.split(/[^a-z0-9]+/).filter(Boolean)));
@@ -374,15 +412,57 @@ class ToolService {
     // called "invoices" still searches for invoices).
     const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
     const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
+    const workspaces = new Map(Object.entries(settings.projects || {}).filter(([, folder]) => folder).map(([name, folder]) => [tidy(name), folder]));
+    const ways = readings(said, [...workspaces.keys()]);
+    // For a loose name these only decide whether a file may be changed.
+    const numbers = said.match(/\d+/g) || [];
+    const dotted = wordsOf(said).map((word) => word.split(/[\\/]/).pop()).filter((word) => /[^.]\.[^.]/.test(word));
+    const realPlace = places.folderKey(placeIn(said));
+    const says = (text, number) => new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(text);
+    const doubtful = (fullPath) => {
+      // Only what is below the folder he approved: a "2" in "D:\Work 2" says
+      // nothing about which file "screenshot 2" is.
+      const root = roots.filter((item) => isInside(item, fullPath)).sort((one, other) => path.resolve(other).length - path.resolve(one).length)[0];
+      const below = tidy(root ? path.relative(root, fullPath) : path.basename(fullPath));
+      const name = tidy(path.basename(fullPath));
+      // "main.rs" is not in "domain.rs" or "main.rs.old".
+      const whole = looksLikeAFile(name) ? [below, below.slice(0, -path.extname(name).length)] : [below];
+      const saysWord = (word) => whole.some((text) => new RegExp(`(?<![\\p{L}\\p{N}.])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}.])`, 'u').test(text));
+      if (dotted.some((word) => !saysWord(word)) || numbers.some((number) => !says(below, number))) return true;
+      // A folder called "2" is not screenshot 2.
+      const words = contentTerms.filter((term) => !/^\d+$/.test(term));
+      if (words.length && !words.some((word) => name.includes(word))) return true;
+      // "13/Invoice 12.pdf" is not invoice 13.
+      const unsaid = (name.match(/\d+/g) || []).some((number) => !numbers.some((item) => Number(item) === Number(number)));
+      if (unsaid && numbers.some((number) => !says(name, number))) return true;
+      return Boolean(realPlace && !isInside(this.knownFolder(realPlace), fullPath));
+    };
+    const stems = new Set(ways.map(({ text }) => path.basename(text.replace(/\\/g, '/'), path.extname(text))));
     const results = [];
-    const deadline = Date.now() + 15000;
+    // The right name with another ending, for when nothing has the right one.
+    const otherEndings = [];
+    const deadline = this.now() + SEARCH_TIME_LIMIT_MS;
+    let stoppedEarly = false;
+    // Only asked when there is still something left to check.
+    const outOfTime = () => {
+      if (this.now() > deadline) stoppedEarly = true;
+      return stoppedEarly;
+    };
+    let more = false;
     let scannedFolders = 0;
     let scannedItems = 0;
 
-    const scoreEntry = (entryName, fullPath) => {
-      const name = normalize(entryName);
-      const haystack = normalize(fullPath);
-      let score = 0;
+    const scoreEntry = (entryName, fullPath, isFolder) => {
+      const name = tidy(entryName);
+      const haystack = tidy(fullPath);
+      const isIn = (place, up) => this.#isIn(place, fullPath, workspaces, up);
+      const rank = rankOf(ways, name, haystack, isIn);
+      const asSaid = rankOf(ways.slice(0, 1), name, haystack, isIn) === 0;
+      const exactName = asSaid || (fullName && rank >= 0);
+      if (endings.size && !endings.has(path.extname(name)) && !exactName) {
+        return { score: 0, contentNameMatches: 0, otherEnding: !isFolder && stems.has(path.parse(name).name) };
+      }
+      let score = fullName && exactName ? 10 : 0;
       let contentNameMatches = 0;
       for (const term of terms) {
         if (name === term) { score += 8; if (contentTerms.includes(term)) contentNameMatches += 1; }
@@ -391,12 +471,12 @@ class ToolService {
         else if (haystack.includes(term)) score += 1;
       }
       if (cleaned && name.includes(cleaned)) score += 8;
-      if (contentTerms.length && contentNameMatches === 0) return { score: 0, contentNameMatches: 0 };
-      return { score, contentNameMatches };
+      if (contentTerms.length && contentNameMatches === 0 && !exactName) return { score: 0, contentNameMatches: 0 };
+      return { score, contentNameMatches, exactName, rank, asSaid, doubtful: !exactName && doubtful(fullPath) };
     };
 
     const walk = async (directory, depth = 0) => {
-      if (Date.now() > deadline || depth > 10) return;
+      if (depth > 10 || outOfTime()) return;
       let entries;
       try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); }
       catch { return; }
@@ -408,15 +488,21 @@ class ToolService {
       }
 
       for (const entry of entries) {
-        if (Date.now() > deadline) return;
+        if (outOfTime()) return;
         if (entry.isDirectory() && SKIP_DIRECTORIES.has(entry.name)) continue;
         scannedItems += 1;
         const fullPath = path.join(directory, entry.name);
-        const match = scoreEntry(entry.name, fullPath);
+        const match = scoreEntry(entry.name, fullPath, entry.isDirectory());
+        if (match.otherEnding && otherEndings.length < maxResults) {
+          let stats;
+          try { stats = await fs.promises.stat(fullPath); } catch {}
+          otherEndings.push({ ...fileInfo(fullPath, entry, stats), score: 1, contentNameMatches: 1, exactName: false, asSaid: false });
+        }
         if (match.score > 0) {
           let stats;
           try { stats = await fs.promises.stat(fullPath); } catch {}
-          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches });
+          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName, asSaid: match.asSaid, rank: match.rank, doubtful: match.doubtful });
+          if (results.length > maxResults) more = true;
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0));
           if (results.length > maxResults * 3) results.length = maxResults * 2;
           this.emit('files:match', { file: results[0], matches: results.length });
@@ -427,19 +513,31 @@ class ToolService {
 
     this.emit('files:start', { query, roots });
     for (const root of roots) {
-      if (Date.now() > deadline) break;
+      if (outOfTime()) break;
       await walk(root);
     }
 
+    // The closest reading that matched a real file settles it: only files that
+    // fit that reading are "exact".
+    const best = Math.min(...results.filter((item) => item.exactName).map((item) => item.rank));
+    for (const item of results) {
+      item.exactName = item.exactName && item.rank === best;
+      if (item.exactName && fullName) item.score += 10;
+    }
     results.sort((a, b) => {
+      if (a.exactName !== b.exactName) return a.exactName ? -1 : 1;
       if (wantsLatest && a.modifiedAt && b.modifiedAt) {
         const dateDifference = new Date(b.modifiedAt) - new Date(a.modifiedAt);
         if (Math.abs(dateDifference) > 1000) return dateDifference;
       }
       return b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0);
     });
-    const finalResults = results.slice(0, maxResults);
+    const useOthers = best === Infinity && otherEndings.length > 0;
+    const finalResults = (useOthers ? [...otherEndings, ...results] : results).slice(0, maxResults);
+    // Facts about the whole search, carried on the list (core/search-notes.js).
+    Object.assign(finalResults, { stoppedEarly, fullName, wantsLatest, endingGiven: endings.size > 0, otherEnding: useOthers });
     this.emit('files:complete', { query, files: finalResults, scannedFolders, scannedItems });
+    logSearch(this.log, { query, roots, found: finalResults.length, more, checked: scannedFolders, stoppedEarly });
     return finalResults;
   }
 

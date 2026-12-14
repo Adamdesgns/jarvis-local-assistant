@@ -1,5 +1,44 @@
 # JARVIS Changelog
 
+## 0.20.8 — December 14, 2026
+
+### Fixed — finding a file by its full name
+- "Find pageHash.txt" now looks for that file. Before, the "txt" part matched
+  every text file on the PC and buried the one you wanted.
+- Give a full file name to delete, move, copy, or rename, and he acts on that
+  file or leaves everything alone. "Delete report.pdf" can no longer pick
+  report.docx because it was the closest thing there.
+- "Delete report.pdf from my downloads" means your real Downloads folder, not a
+  folder with that name inside an old backup.
+- "Delete invoice 13" no longer picks Invoice 12.
+- The same file name in two folders? Move, copy, and rename now ask which one,
+  like delete already did.
+- If only the ending is different, he shows you the file instead of opening it.
+
+### Fixed — searches that stopped early kept quiet about it
+- JARVIS gives a file search 15 seconds. If he runs out of time he now says so,
+  instead of telling you the file isn't there. Searching inside documents does
+  the same.
+- When a search stops early, he won't delete, move, copy, or rename anything
+  unless you gave its name exactly as it's written.
+
+### New — searches in the activity list
+- Every file search leaves a line: what he looked for, how many matches, and how
+  many folders he checked. It stays on your PC.
+
+### New — the local brain can search the web
+- Turn it on in Settings, under Abilities. It needs SearXNG, a free search tool
+  you run on this PC. Suggested and first built by a tester.
+- Only words from the message you just sent are searched. Your notes, tasks,
+  files and earlier conversation are never sent, and the full answer shows what
+  was searched and where it came from.
+- Search results are read by a separate request that has no tools and isn't
+  remembered, so a web page can't make JARVIS do anything.
+- Requests that start with "ollama:" and scheduled tasks never search.
+- Ask in one go: "how old is he?" searches for just those words.
+- An answer from the web that mentions a file or your PC says it hasn't checked
+  your PC.
+
 ## 0.20.7 — December 11, 2026
 
 ### Fixed — JARVIS made up files
