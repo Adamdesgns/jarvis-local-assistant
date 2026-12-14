@@ -6,7 +6,7 @@ const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
 const { looksLikeAFile } = require('./file-claims');
 const { logSearch } = require('./search-notes');
 const places = require('./known-folders');
-const { LATEST, tidy, wordsOf, splitPlace, hasFullName, readings, rankOf } = require('./file-names');
+const { LATEST, tidy, wordsOf, placeIn, hasFullName, readings, rankOf } = require('./file-names');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -377,9 +377,10 @@ class ToolService {
   // Is the file in the place that was named? "My downloads" is the real one,
   // not a folder of that name in an old backup, and the file sits right in it.
   // A workspace is everything inside it.
-  #isIn(place, fullPath, workspaces) {
+  #isIn(place, fullPath, workspaces, up = 0) {
     const same = (one, other) => path.relative(path.resolve(one), path.resolve(other)) === '';
-    const folder = path.dirname(fullPath);
+    let folder = path.dirname(fullPath);
+    for (let i = 0; i < up; i += 1) folder = path.dirname(folder);
     const key = places.folderKey(place);
     if (key) return same(folder, this.knownFolder(key));
     if (workspaces.has(place)) return isInside(workspaces.get(place), fullPath);
@@ -411,12 +412,13 @@ class ToolService {
     // called "invoices" still searches for invoices).
     const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
     const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
-    const workspaces = new Map(Object.entries(settings.projects || {}).map(([name, folder]) => [tidy(name), folder]));
+    const workspaces = new Map(Object.entries(settings.projects || {}).filter(([, folder]) => folder).map(([name, folder]) => [tidy(name), folder]));
     const ways = readings(said, [...workspaces.keys()]);
     // For a loose name these only decide whether a file may be changed.
     const numbers = said.match(/\d+/g) || [];
-    const realPlace = places.folderKey(splitPlace(said)[1]);
-    const doubtful = (fullPath, haystack) => numbers.some((number) => !new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(haystack))
+    const dotted = wordsOf(said).map((word) => word.split(/[\\/]/).pop()).filter((word) => /[^.]\.[^.]/.test(word));
+    const realPlace = places.folderKey(placeIn(said));
+    const doubtful = (fullPath, haystack) => dotted.some((word) => !haystack.includes(word)) || numbers.some((number) => !new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(haystack))
       || Boolean(realPlace && !isInside(this.knownFolder(realPlace), fullPath));
     const stems = new Set(ways.map(({ text }) => path.basename(text.replace(/\\/g, '/'), path.extname(text))));
     const results = [];
@@ -436,9 +438,9 @@ class ToolService {
     const scoreEntry = (entryName, fullPath, isFolder) => {
       const name = tidy(entryName);
       const haystack = tidy(fullPath);
-      const isIn = (place) => this.#isIn(place, fullPath, workspaces);
+      const isIn = (place, up) => this.#isIn(place, fullPath, workspaces, up);
       const rank = rankOf(ways, name, haystack, isIn);
-      const asSaid = rankOf(ways.slice(0, 1), name, haystack) === 0;
+      const asSaid = rankOf(ways.slice(0, 1), name, haystack, isIn) === 0;
       const exactName = asSaid || (fullName && rank >= 0);
       if (endings.size && !endings.has(path.extname(name)) && !exactName) {
         return { score: 0, contentNameMatches: 0, otherEnding: !isFolder && stems.has(path.parse(name).name) };

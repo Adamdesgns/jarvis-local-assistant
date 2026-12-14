@@ -231,6 +231,18 @@ const ACTS = [
   [['desktop/projects/site/index.html'], 'delete index.html from my desktop', ''],
   [['desktop/index.html', 'desktop/projects/site/index.html'], 'delete index.html from my desktop', 'desktop/index.html'],
   [['docs/old/report.pdf'], 'delete report.pdf from docs', ''],
+  [['backup/downloads/report.pdf'], 'delete downloads/report.pdf', ''],
+  [['backup/downloads/report.pdf'], 'delete my downloads/report.pdf', ''],
+  [['backup/downloads/report.pdf', 'downloads/report.pdf'], 'move downloads/report.pdf to documents', 'downloads/report.pdf'],
+  [['desktop/projects/desktop/a.txt'], 'delete desktop\\a.txt', ''],
+  [['downloads/2024/a.txt', 'backup/downloads/2024/a.txt'], 'delete downloads/2024/a.txt', 'downloads/2024/a.txt'],
+  [['backup/downloads/taxes.pdf'], 'move downloads/taxes to documents', ''],
+  // Words after a name whose ending we don't know.
+  [['main.py'], 'delete main.rs permanently', ''],
+  [['notes.txt'], 'delete notes.bak for good', ''],
+  [['amazon.com receipt.pdf'], 'delete walmart.com receipt', ''],
+  [['dr.smith notes.docx'], 'delete dr.jones notes', ''],
+  [['x/report.pdf', 'y/report.pdf', 'file report.pdf'], 'move the file report.pdf to documents', ''],
   // A different character, or a number he didn't say.
   [['x\u00b2.pdf'], 'delete x2.pdf', ''],
   [['draft.pdf'], 'delete _draft.pdf', ''],
@@ -328,4 +340,15 @@ test('a near miss is shown, not opened as if it were the file', async (t) => {
   const there = desk(t, ['Scripts/pageHash.txt', 'other/pageHash.txt']);
   await there.router.handle('find pageHash.txt in scripts');
   assert.deepEqual(there.opened, ['pageHash.txt']);
+});
+
+test('a workspace with no folder set does not mean the folder JARVIS runs in', async (t) => {
+  const d = desk(t, ['web/report.pdf']);
+  d.tools.config = { getSettings: () => ({ searchRoots: [d.root], projects: { anvil: '' } }) };
+  const before = process.cwd();
+  process.chdir(d.root);
+  t.after(() => process.chdir(before));
+  const files = await d.tools.searchFiles('report.pdf from anvil');
+  process.chdir(before);
+  assert.ok(files.every((file) => !file.exactName));
 });

@@ -7,6 +7,7 @@
 // file, so anything that can't be read this way is a question, not a guess.
 
 const { looksLikeAFile } = require('./file-claims');
+const { folderKey } = require('./known-folders');
 
 const LATEST = /(?:^|\s)(?:latest|newest|most recent)(?=\s|$)/;
 const LEAD = /^(called|named|the|my|our|a|an|this|that|just|only|file|folder|document|pdf|latest|newest|most recent)\s+(?=\S)/;
@@ -43,6 +44,11 @@ function splitPlace(said) {
   const bare = said.replace(TAIL, '');
   const place = bare.match(PLACE);
   return place ? [bare.slice(0, place.index).replace(TAIL, ''), place[1]] : [bare, ''];
+}
+
+// The place a request names, either way it can be said.
+function placeIn(said) {
+  return splitPlace(said)[1] || (said.match(/(?:^|\s)([^\\/\s]+)[\\/]/) || [])[1] || '';
 }
 
 // An ending we know counts anywhere. Any other dotted word only where a name
@@ -83,21 +89,23 @@ function readings(said, workspaces = []) {
 }
 
 // How well a file fits: 0 is the exact words, higher is looser, -1 is not it.
-// `isIn` says whether the file is in a place.
+// `isIn` says whether the file, or the folder `up` levels above it, is in a place.
 function rankOf(ways, name, fullPath, isIn = () => false) {
   const parts = fullPath.replace(/\\/g, '/').split('/').filter(Boolean);
   const fits = (text, same) => {
     if (!/[\\/]/.test(text)) return same(text) === same(name);
     // Whole folder names: "docs/a.pdf" is not in "old-docs".
     const asked = text.replace(/\\/g, '/').split('/').filter(Boolean);
-    return asked.length <= parts.length && asked.every((part, i) => same(part) === same(parts[parts.length - asked.length + i]));
+    if (asked.length > parts.length || !asked.every((part, i) => same(part) === same(parts[parts.length - asked.length + i]))) return false;
+    // "downloads/a.pdf" is the real Downloads, like "a.pdf from downloads".
+    return asked.length < 2 || !folderKey(asked[0]) || isIn(asked[0], asked.length - 2);
   };
   for (const { text, within, order } of ways) {
-    if (!text || !within.every(isIn)) continue;
+    if (!text || !within.every((place) => isIn(place))) continue;
     if (fits(text, (value) => value)) return order * 2;
     if (fits(text, spoken)) return order * 2 + 1;
   }
   return -1;
 }
 
-module.exports = { LATEST, tidy, wordsOf, splitPlace, hasFullName, readings, rankOf };
+module.exports = { LATEST, tidy, wordsOf, placeIn, hasFullName, readings, rankOf };
