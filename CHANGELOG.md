@@ -1,5 +1,18 @@
 # JARVIS Changelog
 
+## Unreleased
+
+### New — the local brain can search the web
+- Turn it on in Settings, under Abilities. It needs SearXNG, a free search tool
+  you run on this PC. Suggested and first built by a tester.
+- Only words from the message you just sent are searched. Your notes, tasks,
+  files and earlier conversation are never sent, and the full answer shows what
+  was searched and where it came from.
+- Search results are read by a separate request that has no tools and isn't
+  remembered, so a web page can't make JARVIS do anything.
+- Requests that start with "ollama:" and scheduled tasks never search.
+- Ask in one go: "how old is he?" searches for just those words.
+
 ## 0.20.7 — December 11, 2026
 
 ### Fixed — JARVIS made up files

@@ -153,6 +153,8 @@ class MobileServer {
       onStep: (step) => this.pushEvent(device.id, 'agent-step', step)
     });
     let reply;
+    // What to read aloud, when that is less than what to show.
+    let say;
     if (result?.approval) {
       // Confirming/declining risky actions only makes sense at the desktop —
       // the phone has no UI for it. Decline the pending entry so it doesn't
@@ -163,10 +165,11 @@ class MobileServer {
       }
     } else {
       reply = result?.response || result?.text || 'No response.';
+      if (result?.response && result.say) say = result.say;
     }
     this.lastReply.set(device.id, { reply, at: Date.now() });
     this.pushEvent(device.id, 'reply', { reply });
-    return this.json(res, 200, transcript ? { transcript, reply } : { reply });
+    return this.json(res, 200, { ...(transcript ? { transcript } : {}), reply, ...(say ? { say } : {}) });
   }
 
   // Same one-file-per-POST, raw-binary-body pattern as /api/voice — there is

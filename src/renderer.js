@@ -2411,6 +2411,8 @@ function openSettings(tab = 'general') {
   $('call-enabled').checked = Boolean(state.settings.callEnabled);
   $('setting-claude-bridge').checked = Boolean(state.settings.claudeBridgeEnabled);
   $('setting-screen-control').checked = Boolean(state.settings.screenControlEnabled);
+  $('setting-web-search').checked = Boolean(state.settings.webSearchEnabled);
+  $('setting-web-search-address').value = state.settings.webSearchAddress || 'http://localhost:8081';
   $('setting-screen-drive').checked = Boolean(state.settings.screenDriveEnabled);
   $('setting-schedules').checked = Boolean(state.settings.schedulesEnabled);
   populateDefenseSettings();
@@ -2468,6 +2470,8 @@ async function saveSettings(event) {
     callEnabled: $('call-enabled').checked,
     claudeBridgeEnabled: $('setting-claude-bridge').checked,
     screenControlEnabled: $('setting-screen-control').checked,
+    webSearchEnabled: $('setting-web-search').checked,
+    webSearchAddress: $('setting-web-search-address').value.trim() || 'http://localhost:8081',
     screenDriveEnabled: $('setting-screen-drive').checked,
     schedulesEnabled: $('setting-schedules').checked,
     defense: {

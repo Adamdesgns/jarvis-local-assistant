@@ -289,8 +289,8 @@ class CommandRouter {
     // brain takes its few from the rest, once it knows which it may see.
     const memories = this.memory.search(text, 1000).filter((item) => item.keptFrom !== 'ai');
     const openTasks = this.tasks.list({ status: 'open' }).filter((item) => item.keptFrom !== 'ai');
-    const aiResult = await this.#brain(stream).reply(text, { memories, project, ...(forceMode ? { forceMode } : {}), ...(stream.brain === 'ollama' ? { keepLocal: true } : {}), ...(stream.brain ? { noFileReading: true } : {}), onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: openTasks, unattended: stream.unattended === true });
-    const extra = { detail: aiResult.detail, success: aiResult.ok };
+    const aiResult = await this.#brain(stream).reply(text, { memories, project, ...(forceMode ? { forceMode } : {}), ...(stream.brain === 'ollama' ? { keepLocal: true } : {}), ...(stream.brain ? { noFileReading: true } : { webSearch: stream.unattended !== true }), onChunk: stream.onChunk, onReset: stream.onReset, onStep: stream.onStep, tasks: openTasks, unattended: stream.unattended === true });
+    const extra = { detail: aiResult.detail, success: aiResult.ok, ...(aiResult.say ? { say: aiResult.say } : {}) };
     // When the brain used a tool that changed local state, hand the fresh
     // list back so the modules redraw instead of showing stale data.
     const usedTools = aiResult.usedTools || [];

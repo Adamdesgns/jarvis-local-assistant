@@ -53,6 +53,8 @@ const SAMPLES = {
   claudeBridgeEnabled: true,
   screenControlEnabled: true,
   screenDriveEnabled: true,
+  webSearchEnabled: true,
+  webSearchAddress: 'http://localhost:9090',
   schedulesEnabled: true,
   defense: { countyZone: 'MSZ018', countyName: 'Testville', countyState: 'MS', autoWeather: true, autoCamera: true, rssFeeds: ['https://example.test/feed'] },
   projects: { 'drift-guard': 'C:\\drift' },

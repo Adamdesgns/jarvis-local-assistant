@@ -150,6 +150,7 @@ function summarizeAgentStep(step) {
     case 'read_file': return `Reading ${args.path ? path.basename(String(args.path)) : 'a file'}…`;
     case 'add_task': return `Adding task${args.title ? `: “${args.title}”` : ''}…`;
     case 'remember_note': return 'Saving a note…';
+    case 'web_search': return `Searching the web for “${args.query}”…`;
     case 'search_memory': return 'Searching your notes…';
     case 'list_open_tasks': return 'Checking your tasks…';
     case 'open_application': return `Opening ${args.name || 'an app'}…`;
