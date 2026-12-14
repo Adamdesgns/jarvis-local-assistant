@@ -6,6 +6,7 @@ const AdmZip = require('adm-zip');
 const { XMLParser } = require('fast-xml-parser');
 const { matchWorkspace } = require('../src/workspaces');
 const places = require('./known-folders');
+const { markStopped, logSearch } = require('./search-notes');
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.log', '.js', '.ts', '.html', '.css', '.xml', '.yaml', '.yml']);
 const DOCUMENT_EXTENSIONS = new Set([...TEXT_EXTENSIONS, '.pdf', '.docx', '.xlsx']);
@@ -126,11 +127,13 @@ function readXlsx(filePath) {
 }
 
 class DocumentService {
-  constructor({ config, shell, emit, knownFolder }) {
+  constructor({ config, shell, emit, knownFolder, log, now }) {
     this.config = config;
     this.shell = shell;
     this.knownFolder = knownFolder || places.knownFolder;
     this.emit = emit || (() => {});
+    this.log = log;
+    this.now = now || Date.now;
   }
 
   approvedRoots() {
@@ -305,15 +308,22 @@ class DocumentService {
     const terms = String(query).toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 1);
     if (!terms.length) return [];
     const results = [];
-    const deadline = Date.now() + 30000;
+    const deadline = this.now() + 30000;
     let checked = 0;
+    let stoppedEarly = false;
+    let more = false;
+    // Opening documents is slow, so there is a limit on how many as well.
+    const atLimit = () => {
+      if (this.now() > deadline || checked >= 160) stoppedEarly = true;
+      return stoppedEarly;
+    };
 
     const walk = async (directory, depth = 0) => {
-      if (Date.now() > deadline || depth > 8 || checked >= 160) return;
+      if (depth > 8 || atLimit()) return;
       let entries;
       try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); } catch { return; }
       for (const entry of entries) {
-        if (Date.now() > deadline || checked >= 160) return;
+        if (atLimit()) return;
         if (entry.isDirectory()) {
           if (!SKIP_DIRECTORIES.has(entry.name)) await walk(path.join(directory, entry.name), depth + 1);
           continue;
@@ -335,6 +345,7 @@ class DocumentService {
             snippet: document.text.slice(start, start + 320).replace(/\s+/g, ' ')
           });
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt) - new Date(a.modifiedAt));
+          if (results.length > maxResults) more = true;
           if (results.length > maxResults * 2) results.length = maxResults;
         } catch {}
       }
@@ -342,8 +353,9 @@ class DocumentService {
 
     this.emit('files:start', { query: `inside documents: ${query}`, roots: this.approvedRoots() });
     for (const root of this.approvedRoots()) await walk(root);
-    const finalResults = results.slice(0, maxResults);
+    const finalResults = markStopped(results.slice(0, maxResults), stoppedEarly);
     this.emit('files:complete', { query, files: finalResults, scannedFolders: 0, scannedItems: checked });
+    logSearch(this.log, { query, roots: this.approvedRoots(), found: finalResults.length, more, checked, what: 'document', stoppedEarly });
     return finalResults;
   }
 

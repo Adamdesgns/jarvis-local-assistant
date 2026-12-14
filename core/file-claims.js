@@ -35,6 +35,11 @@ const SUGGESTED = /\b(?:rename|renam(?:ed|ing)|save|call|name)\b[^\n]{0,60}(?:\b
 
 const UNSURE = 'I can’t confirm the files I was about to name, so I’m leaving them out. Say “list my Downloads folder” or “find” and a word from the name, and I’ll check for real.';
 
+// "pagehash.txt" does, "next.js" and "3.5" don't.
+function looksLikeAFile(word) {
+  return /[^\s.*]\.\w+$/u.test(word) && ENDS_LIKE_A_FILE.test(word) && !NOT_FILES.test(word);
+}
+
 function aboutFiles(text) {
   return ABOUT_FILES.test(String(text || ''));
 }
@@ -105,4 +110,4 @@ function checkedAnswer({ answer, userText, messages, usedTools }) {
   return answer;
 }
 
-module.exports = { aboutFiles, isFileTool, checkedAnswer, UNSURE };
+module.exports = { aboutFiles, isFileTool, looksLikeAFile, checkedAnswer, UNSURE };

@@ -69,8 +69,16 @@ function buildToolRegistry({ tools, tasks, memory, config, documents, getCameras
       },
       execute: async (args) => {
         const files = await tools.searchFiles(String(args.query || ''));
-        if (!files.length) return { ok: true, files: [], note: 'No file matched. Tell the user nothing was found. Do not name any file.' };
-        return { ok: true, files: files.slice(0, 8).map((file) => ({ name: file.name, path: file.path })) };
+        if (!files.length) {
+          return { ok: true, files: [], note: files.stoppedEarly
+            ? 'No file matched, but the search ran out of time before checking every folder. Tell the user both. Do not name any file.'
+            : 'No file matched. Tell the user nothing was found. Do not name any file.' };
+        }
+        return {
+          ok: true,
+          files: files.slice(0, 8).map((file) => ({ name: file.name, path: file.path })),
+          ...(files.stoppedEarly ? { note: 'The search ran out of time before checking every folder. Tell the user there may be more.' } : {})
+        };
       }
     },
     {

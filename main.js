@@ -1570,8 +1570,8 @@ app.whenReady().then(async () => {
   currentSkin = config.getSettings().skin || 'classic';
   memory = new MemoryStore(app.getPath('userData'));
   tasks = new TaskStore(app.getPath('userData'));
-  tools = new ToolService({ config, shell, app, emit: sendEverywhere });
-  documents = new DocumentService({ config, shell, emit: sendEverywhere });
+  tools = new ToolService({ config, shell, app, emit: sendEverywhere, log });
+  documents = new DocumentService({ config, shell, emit: sendEverywhere, log });
   // getCameras/getAi are lazy getters: `cameras` isn't constructed until
   // below, and `ai` cannot be passed to its own registry before `new
   // AIService(...)` returns. Both closures resolve once the module-level

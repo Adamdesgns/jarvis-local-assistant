@@ -3,6 +3,9 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const appFinder = require('./app-finder');
 const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
+const { looksLikeAFile } = require('./file-claims');
+const { asksForFile } = require('./file-pick');
+const { markStopped, logSearch } = require('./search-notes');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -10,6 +13,7 @@ const SKIP_DIRECTORIES = new Set([
 ]);
 const SEARCH_FILLER = new Set(['the', 'a', 'an', 'my', 'file', 'folder', 'document', 'please', 'for', 'me', 'called', 'named']);
 const EXTERNAL_OPEN_TIMEOUT_MS = 8000;
+const SEARCH_TIME_LIMIT_MS = 15000;
 
 // Processes JARVIS will never close, no matter what alias or casing a
 // request arrives in. explorer.exe IS the Windows shell (taskbar, Start
@@ -67,7 +71,7 @@ function fileInfo(fullPath, entry, stats) {
 }
 
 class ToolService {
-  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform }) {
+  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform, log, now }) {
     this.config = config;
     this.shell = shell;
     this.app = app;
@@ -75,6 +79,8 @@ class ToolService {
     this.launchProcess = launchProcess || spawn;
     this.isInstalled = isInstalled || appFinder.isInstalled;
     this.platform = platform || process.platform;
+    this.log = log;
+    this.now = now || Date.now;
   }
 
   setEmitter(emit) {
@@ -364,8 +370,21 @@ class ToolService {
   async searchFiles(query, maxResults = 60) {
     const raw = normalize(query);
     const wantsLatest = /\b(latest|newest|most recent)\b/.test(raw);
-    const cleaned = raw.replace(/\b(latest|newest|most recent)\b/g, '').trim();
-    const terms = cleaned.split(/[^a-z0-9]+/).filter((term) => term && !SEARCH_FILLER.has(term));
+    const cleaned = raw.replace(/\b(latest|newest|most recent)\b/g, '').replace(/["“”`]/g, '').trim();
+    // In "pagehash.txt" the ending says what KIND of file, so it is required of
+    // every match and is not a word to look for: as a word, it matched every
+    // .txt on the PC. Requiring it also keeps "delete report.pdf" away from
+    // report.docx.
+    const endings = new Set();
+    const terms = cleaned.split(/\s+/).flatMap((word) => {
+      if (!looksLikeAFile(word)) return word.split(/[^a-z0-9]+/);
+      const ending = path.extname(word);
+      endings.add(ending);
+      return word.slice(0, -ending.length).split(/[^a-z0-9]+/);
+    }).filter((term) => term && !SEARCH_FILLER.has(term));
+    // The file's full name was given; with a folder in front, that must fit too.
+    const isExactName = (name, haystack) => asksForFile(cleaned, name)
+      && (!/[\\/]/.test(cleaned) || haystack.replace(/\\/g, '/').endsWith(cleaned.replace(/\\/g, '/')));
     const settings = this.config.getSettings();
     const roots = settings.searchRoots || [];
     const projectTerms = new Set(Object.keys(settings.projects || {}).flatMap((name) => name.split(/[^a-z0-9]+/).filter(Boolean)));
@@ -375,14 +394,25 @@ class ToolService {
     const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
     const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
     const results = [];
-    const deadline = Date.now() + 15000;
+    const deadline = this.now() + SEARCH_TIME_LIMIT_MS;
+    let stoppedEarly = false;
+    // Only asked when there is still something left to check.
+    const outOfTime = () => {
+      if (this.now() > deadline) stoppedEarly = true;
+      return stoppedEarly;
+    };
+    let more = false;
     let scannedFolders = 0;
     let scannedItems = 0;
 
-    const scoreEntry = (entryName, fullPath) => {
+    const scoreEntry = (entryName, fullPath, isFolder) => {
       const name = normalize(entryName);
       const haystack = normalize(fullPath);
-      let score = 0;
+      if (endings.size && !endings.has(path.extname(name))) return { score: 0, contentNameMatches: 0 };
+      const exactFile = !isFolder && isExactName(name, haystack);
+      // A folder has no ending to say, so its words are its full name.
+      const exactName = exactFile || (isFolder && terms.length > 0 && name.split(/[^a-z0-9]+/).filter(Boolean).join(' ') === terms.join(' '));
+      let score = exactFile ? 10 : 0;
       let contentNameMatches = 0;
       for (const term of terms) {
         if (name === term) { score += 8; if (contentTerms.includes(term)) contentNameMatches += 1; }
@@ -391,12 +421,12 @@ class ToolService {
         else if (haystack.includes(term)) score += 1;
       }
       if (cleaned && name.includes(cleaned)) score += 8;
-      if (contentTerms.length && contentNameMatches === 0) return { score: 0, contentNameMatches: 0 };
-      return { score, contentNameMatches };
+      if (contentTerms.length && contentNameMatches === 0 && !exactFile) return { score: 0, contentNameMatches: 0 };
+      return { score, contentNameMatches, exactName };
     };
 
     const walk = async (directory, depth = 0) => {
-      if (Date.now() > deadline || depth > 10) return;
+      if (depth > 10 || outOfTime()) return;
       let entries;
       try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); }
       catch { return; }
@@ -408,15 +438,16 @@ class ToolService {
       }
 
       for (const entry of entries) {
-        if (Date.now() > deadline) return;
+        if (outOfTime()) return;
         if (entry.isDirectory() && SKIP_DIRECTORIES.has(entry.name)) continue;
         scannedItems += 1;
         const fullPath = path.join(directory, entry.name);
-        const match = scoreEntry(entry.name, fullPath);
+        const match = scoreEntry(entry.name, fullPath, entry.isDirectory());
         if (match.score > 0) {
           let stats;
           try { stats = await fs.promises.stat(fullPath); } catch {}
-          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches });
+          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName });
+          if (results.length > maxResults) more = true;
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0));
           if (results.length > maxResults * 3) results.length = maxResults * 2;
           this.emit('files:match', { file: results[0], matches: results.length });
@@ -427,7 +458,7 @@ class ToolService {
 
     this.emit('files:start', { query, roots });
     for (const root of roots) {
-      if (Date.now() > deadline) break;
+      if (outOfTime()) break;
       await walk(root);
     }
 
@@ -438,8 +469,9 @@ class ToolService {
       }
       return b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0);
     });
-    const finalResults = results.slice(0, maxResults);
+    const finalResults = markStopped(results.slice(0, maxResults), stoppedEarly);
     this.emit('files:complete', { query, files: finalResults, scannedFolders, scannedItems });
+    logSearch(this.log, { query, roots, found: finalResults.length, more, checked: scannedFolders, stoppedEarly });
     return finalResults;
   }
 
