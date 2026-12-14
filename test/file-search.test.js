@@ -26,21 +26,22 @@ function desk(t, files, { stopAfter = Infinity } = {}) {
   const now = () => (looks++ > stopAfter ? 1e9 : 0);
   const logged = [];
   const log = { write: (event) => logged.push(event) };
-  const config = { getSettings: () => ({ searchRoots: [root], projects: {}, routines: {}, applications: {} }) };
+  const config = { getSettings: () => ({ searchRoots: [root], projects: { anvil: path.join(root, 'anvil') }, routines: {}, applications: {} }) };
   const opened = [];
   const acted = [];
+  const where = [];
   const tools = new ToolService({ config, shell: {}, app: {}, log, now });
   tools.openPath = async (target) => { opened.push(path.basename(target)); return { ok: true }; };
   const documents = new DocumentService({ config, shell: {}, log, now });
   documents.canRecycle = () => ({ ok: true });
   documents.resolveLocation = () => root;
   for (const job of ['trashItem', 'moveItem', 'copyItem', 'renameItem']) {
-    documents[job] = async (target) => { acted.push([job, path.basename(target)]); return { ok: true, message: 'Done.' }; };
+    documents[job] = async (target) => { acted.push([job, path.basename(target)]); where.push(path.relative(root, target).replace(/\\/g, '/')); return { ok: true, message: 'Done.' }; };
   }
   const quiet = { list: () => [], search: () => [], summary: () => ({ open: 0, tasks: [] }) };
   const ai = { reply: async () => ({ ok: true, text: 'the brain', source: 'ollama' }) };
   const router = new CommandRouter({ config, tools, documents, ai, memory: quiet, tasks: quiet, log: { write: () => {} } });
-  return { root, tools, documents, router, logged, opened, acted, names: async (query) => (await tools.searchFiles(query)).map((file) => file.name) };
+  return { root, tools, documents, router, logged, opened, acted, where, names: async (query) => (await tools.searchFiles(query)).map((file) => file.name) };
 }
 
 const MANY = Array.from({ length: 70 }, (_, i) => `notes-${i}.txt`);
@@ -177,7 +178,7 @@ const ACTS = [
   [['latest-report.pdf', 'old-report.pdf'], 'rename latest-report.pdf to x.pdf', 'latest-report.pdf'],
   [['old-docs/report.pdf', 'other/report.pdf'], 'delete docs/report.pdf', ''],
   [['web/report.pdf', 'other/report.pdf'], 'delete b/report.pdf', ''],
-  [['docs/report.pdf', 'other/report.pdf'], 'delete docs/report.pdf', 'report.pdf'],
+  [['docs/report.pdf', 'other/report.pdf'], 'delete docs/report.pdf', 'docs/report.pdf'],
   [['budget.xlsx', 'budget plan.docx'], 'delete budget plan.xlsx', ''],
   [['trip photos.pdf', 'trip report.docx'], 'delete trip report.pdf', ''],
   [['data.pdf'], 'delete a.pdf', ''],
@@ -191,13 +192,40 @@ const ACTS = [
   [['notes.bak', 'notes.txt'], 'delete notes.bak', 'notes.bak'],
   [["boys' trip.txt", 'trip.txt'], "delete boys' trip.txt", "boys' trip.txt"],
   [['report (1).pdf', 'report.pdf'], 'delete report (1).pdf', 'report (1).pdf'],
-  [['tax 2024/', 'tax 2024.pdf'], 'delete tax 2024', '']
+  [['tax 2024/', 'tax 2024.pdf'], 'delete tax 2024', ''],
+  // Words after the name.
+  [['budget.xlsx', 'budget plan.docx'], 'delete budget plan.xlsx from downloads', ''],
+  [['budget.xlsx', 'budget plan.docx'], 'delete budget plan.xlsx now', ''],
+  [['anvil/old.pdf', 'x/old.txt', 'web/n.pdf'], 'delete web/old.pdf in downloads', ''],
+  [['docs/report.pdf'], 'delete report.pdf from downloads', ''],
+  [['docs/report.pdf', 'web/report.pdf'], 'delete report.pdf from my docs folder', 'docs/report.pdf'],
+  [['report.pdf', 'old report.pdf'], 'delete report.pdf now', 'report.pdf'],
+  // Words before it that may belong to it.
+  [['my report.pdf', 'report.pdf'], 'delete the file called my report.pdf', 'my report.pdf'],
+  [['my report.pdf', 'report.pdf'], 'delete the file named "my report.pdf"', 'my report.pdf'],
+  [['report.pdf'], 'delete the file called my report.pdf', ''],
+  [['document plan.txt', 'plan.txt'], 'delete the document plan.txt', 'document plan.txt'],
+  [['report.pdf'], 'delete that report.pdf', 'report.pdf'],
+  [['project.v2/', 'project.txt'], 'move the folder project.v2 to documents', 'project.v2'],
+  // A workspace name says where to look.
+  [['anvil/report.pdf', 'web/report.pdf'], 'delete anvil report.pdf', 'anvil/report.pdf'],
+  [['web/report.pdf'], 'delete anvil report.pdf', ''],
+  // The same name, stored a little differently.
+  [['Adam’s notes.txt', 'notes.txt'], "delete Adam's notes.txt", 'Adam’s notes.txt'],
+  [['re\u0301sume\u0301.pdf'], 'delete r\u00e9sum\u00e9.pdf', 're\u0301sume\u0301.pdf'],
+  [['trip  report.txt'], 'delete trip report.txt', 'trip  report.txt'],
+  [['Shot at 5.30\u202fPM.png'], 'delete Shot at 5.30 PM.png', 'Shot at 5.30\u202fPM.png'],
+  [["'draft' notes.txt"], "delete 'draft' notes.txt", "'draft' notes.txt"],
+  [['trip_report.pdf', 'report.pdf'], 'delete trip report.pdf', 'trip_report.pdf'],
+  [['trip_report.pdf', 'trip-report.pdf'], 'delete trip report.pdf', ''],
+  [['app.txt'], 'delete app.properties', ''],
+  [['app.txt'], 'delete app.001', '']
 ];
 for (const [files, ask, wanted] of ACTS) {
   test(`"${ask}" with ${files.join(' and ')}: ${wanted || 'nothing is touched'}`, async (t) => {
     const d = desk(t, files);
     const result = await d.router.handle(ask);
-    assert.deepEqual(d.acted.map((item) => item[1]), wanted ? [wanted] : [], result.response);
+    assert.deepEqual(d.where, wanted ? [wanted.replace(/\/$/, '')] : [], result.response);
     if (!wanted) assert.equal(result.success, false);
   });
 }
@@ -265,4 +293,16 @@ test('a document search with no letters to look for is still logged', async (t) 
   const d = desk(t, ['a.txt']);
   await d.documents.searchContents('日本');
   assert.equal(d.logged.length, 1);
+});
+
+test('a near miss is shown, not opened as if it were the file', async (t) => {
+  const d = desk(t, ['budget.xlsx', 'budget plan.docx']);
+  assert.match((await d.router.handle('find budget plan.xlsx')).response, /Choose the one you want/);
+  const e = desk(t, ['budget.xlsx', 'budget notes.xls']);
+  const result = await e.router.handle('find budget.xls');
+  assert.equal(result.files[0].name, 'budget.xlsx');
+  assert.deepEqual([...d.opened, ...e.opened], []);
+  const there = desk(t, ['Scripts/pageHash.txt', 'other/pageHash.txt']);
+  await there.router.handle('find pageHash.txt in scripts');
+  assert.deepEqual(there.opened, ['pageHash.txt']);
 });

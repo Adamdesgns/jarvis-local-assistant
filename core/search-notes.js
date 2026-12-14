@@ -3,14 +3,12 @@
 // way to see why. Every search now says when it stopped early, and leaves one
 // line in the activity log.
 
-// "latest" as a word of its own. In "latest-report.pdf" it is part of the name.
-const LATEST = /(?:^|\s)(?:latest|newest|most recent)(?=\s|$)/;
-
 // Searches return a plain list, with these facts riding along on it. They are
 // lost by filter() or slice(), so read them from the list the search gave back.
 //   stoppedEarly  not everything was checked
 //   fullName      a whole file name was asked for, like "report.pdf"
-//   otherEnding   nothing had that ending; these have the same name with another
+//   endingGiven   it had an ending we know, so only that kind was looked for
+//   otherEnding   not there, but the first ones have that name with another ending
 function markStopped(files, stoppedEarly) {
   if (stoppedEarly) files.stoppedEarly = true;
   return files;
@@ -43,4 +41,4 @@ function logSearch(log, { query, roots, found, more, checked, what = 'folder', s
   });
 }
 
-module.exports = { LATEST, markStopped, stoppedNote, onlyAGuess, logSearch };
+module.exports = { markStopped, stoppedNote, onlyAGuess, logSearch };

@@ -8,7 +8,8 @@ const { matchWorkspace } = require('../src/workspaces');
 const { asksForFile } = require('./file-pick');
 const { parseFolderRequest, parseSearchRequest } = require('./folder-requests');
 const brainWords = require('../src/brain-words');
-const { LATEST, markStopped, stoppedNote, onlyAGuess } = require('./search-notes');
+const { markStopped, stoppedNote, onlyAGuess } = require('./search-notes');
+const { LATEST } = require('./file-names');
 
 // What Local Core does on its own, with no AI model involved.
 const LOCAL_CORE_LIST = [
@@ -709,7 +710,7 @@ class CommandRouter {
       } else {
         const top = files[0];
         const second = files[1];
-        const confident = !files.otherEnding && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(query.toLowerCase()));
+        const confident = !(files.endingGiven && top.exactName === false) && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(query.toLowerCase()));
         if (confident) {
           if (stream.unattended) {
             result = this.#result(`Opening files needs you at the desk, sir — I've left it for you.`, 'files', { files, query, success: false });
@@ -742,7 +743,7 @@ class CommandRouter {
           } else {
             const top = files[0];
             const second = files[1];
-            const confident = !files.otherEnding && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(target.toLowerCase()));
+            const confident = !(files.endingGiven && top.exactName === false) && (files.length === 1 || top.score >= (second?.score || 0) + 3 || LATEST.test(target.toLowerCase()));
             if (confident) {
               const opened = await this.tools.openPath(top.path);
               result = this.#result(`Found it. Opening ${top.name}.${stoppedNote(files.stoppedEarly, files.length)}`, 'files', { files, query: target, openedFile: top, success: opened.ok });
@@ -912,7 +913,7 @@ class CommandRouter {
   #leftAlone(query, matches) {
     const why = matches.stoppedEarly
       ? `I ran out of time before checking every folder, so I can't be sure which one you mean by “${query}.” I left everything alone. Ask me again with its full name, exactly as it's written.`
-      : `I couldn't find “${query},” so I left everything alone. These are the closest names.`;
+      : `I couldn't find anything called exactly “${query},” so I left everything alone. These are the closest names.`;
     return this.#result(why, 'documents', {
       files: matches.slice(0, 5), query, success: false
     });

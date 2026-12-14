@@ -4,7 +4,8 @@ const { spawn } = require('node:child_process');
 const appFinder = require('./app-finder');
 const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
 const { looksLikeAFile } = require('./file-claims');
-const { logSearch, LATEST } = require('./search-notes');
+const { logSearch } = require('./search-notes');
+const { LATEST, tidy, wordsOf, hasFullName, readings, rankOf } = require('./file-names');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -367,34 +368,22 @@ class ToolService {
   }
 
   async searchFiles(query, maxResults = 60) {
-    // Quotes around a name are not part of it. An apostrophe inside one is.
-    const said = normalize(query)
-      .replace(/["“”`]/g, '')
-      .replace(/(^|\s)['‘]([^'‘’]+)['’](?=\s|$)/g, '$1$2')
-      .replace(/^\(([^()]+)\)$/, '$1')
-      .trim();
+    const said = tidy(query);
     const wantsLatest = LATEST.test(said);
-    const cleaned = said.replace(new RegExp(LATEST, 'g'), ' ').replace(/\s+/g, ' ').trim();
-    const plain = cleaned.replace(/^(?:(?:the|my|a|an|file|document|called|named)\s+)+/, '').replace(/\s+(?:file|document)$/, '');
+    // "latest-trip" may be a name, but "latest" in it is too common to look for.
+    const cleaned = said.replace(/\b(?:latest|newest|most recent)\b/g, ' ').replace(/\s+/g, ' ').trim();
     // A name with an ending is a full file name, and means that one file.
-    const fullName = /[^\s.*]\.(?=\w*[a-z])\w{1,8}$/.test(plain);
+    const fullName = hasFullName(said);
     // In "pagehash.txt" the ending says what KIND of file, so it is required of
     // every match and is not a word to look for: as a word, it matched every
     // .txt on the PC.
     const endings = new Set();
-    const terms = cleaned.split(/\s+/).flatMap((word) => {
+    const terms = wordsOf(cleaned).flatMap((word) => {
       if (!looksLikeAFile(word)) return word.split(/[^a-z0-9]+/);
       const ending = path.extname(word);
       endings.add(ending);
       return word.slice(0, -ending.length).split(/[^a-z0-9]+/);
     }).filter((term) => term && !SEARCH_FILLER.has(term));
-    // True when `text` is this file's whole name, or the end of its path in
-    // whole folder names: "docs/a.pdf" is not in "old-docs".
-    const isCalled = (text, name, haystack) => {
-      if (!text) return false;
-      if (!/[\\/]/.test(text)) return name === text;
-      return `/${haystack.replace(/\\/g, '/')}`.endsWith(`/${text.replace(/\\/g, '/').replace(/^\/+/, '')}`);
-    };
     const settings = this.config.getSettings();
     const roots = settings.searchRoots || [];
     const projectTerms = new Set(Object.keys(settings.projects || {}).flatMap((name) => name.split(/[^a-z0-9]+/).filter(Boolean)));
@@ -403,6 +392,8 @@ class ToolService {
     // called "invoices" still searches for invoices).
     const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
     const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
+    const ways = readings(said, projectTerms);
+    const stems = new Set(ways.map(({ text }) => path.basename(text.replace(/\\/g, '/'), path.extname(text))));
     const results = [];
     // The right name with another ending, for when nothing has the right one.
     const otherEndings = [];
@@ -418,17 +409,14 @@ class ToolService {
     let scannedItems = 0;
 
     const scoreEntry = (entryName, fullPath, isFolder) => {
-      const name = normalize(entryName);
-      const haystack = normalize(fullPath);
-      // The words exactly as said come first: "my report.pdf" can be a file
-      // of that name, and then it isn't "report.pdf".
-      const asSaid = isCalled(said, name, haystack);
-      const exactName = asSaid || (fullName && isCalled(plain, name, haystack));
-      if (endings.size && !endings.has(path.extname(name)) && !asSaid) {
-        const stem = path.basename(plain.replace(/\\/g, '/'), path.extname(plain));
-        return { score: 0, contentNameMatches: 0, otherEnding: fullName && !isFolder && path.parse(name).name === stem };
+      const name = tidy(entryName);
+      const haystack = tidy(fullPath);
+      const rank = rankOf(ways, name, haystack);
+      const exactName = rank === 0 || (fullName && rank > 0);
+      if (endings.size && !endings.has(path.extname(name)) && !exactName) {
+        return { score: 0, contentNameMatches: 0, otherEnding: !isFolder && stems.has(path.parse(name).name) };
       }
-      let score = fullName && exactName ? (asSaid ? 20 : 10) : 0;
+      let score = fullName && exactName ? 10 : 0;
       let contentNameMatches = 0;
       for (const term of terms) {
         if (name === term) { score += 8; if (contentTerms.includes(term)) contentNameMatches += 1; }
@@ -438,7 +426,7 @@ class ToolService {
       }
       if (cleaned && name.includes(cleaned)) score += 8;
       if (contentTerms.length && contentNameMatches === 0 && !exactName) return { score: 0, contentNameMatches: 0 };
-      return { score, contentNameMatches, exactName, asSaid };
+      return { score, contentNameMatches, exactName, rank };
     };
 
     const walk = async (directory, depth = 0) => {
@@ -467,7 +455,7 @@ class ToolService {
         if (match.score > 0) {
           let stats;
           try { stats = await fs.promises.stat(fullPath); } catch {}
-          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName, asSaid: match.asSaid });
+          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName, asSaid: match.rank === 0, rank: match.rank });
           if (results.length > maxResults) more = true;
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0));
           if (results.length > maxResults * 3) results.length = maxResults * 2;
@@ -483,20 +471,25 @@ class ToolService {
       await walk(root);
     }
 
-    // A file called just what was said settles it: nothing else is "exact".
-    if (results.some((item) => item.asSaid)) results.forEach((item) => { item.exactName = item.asSaid; });
+    // The closest reading that matched a real file settles it: only files that
+    // fit that reading are "exact".
+    const best = Math.min(...results.filter((item) => item.exactName).map((item) => item.rank));
+    for (const item of results) {
+      item.exactName = item.exactName && item.rank === best;
+      if (item.exactName && fullName) item.score += 10;
+    }
     results.sort((a, b) => {
-      if (a.asSaid !== b.asSaid) return a.asSaid ? -1 : 1;
+      if (a.exactName !== b.exactName) return a.exactName ? -1 : 1;
       if (wantsLatest && a.modifiedAt && b.modifiedAt) {
         const dateDifference = new Date(b.modifiedAt) - new Date(a.modifiedAt);
         if (Math.abs(dateDifference) > 1000) return dateDifference;
       }
       return b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0);
     });
-    const useOthers = !results.length && otherEndings.length > 0;
-    const finalResults = (useOthers ? otherEndings : results).slice(0, maxResults);
+    const useOthers = best === Infinity && otherEndings.length > 0;
+    const finalResults = (useOthers ? [...otherEndings, ...results] : results).slice(0, maxResults);
     // Facts about the whole search, carried on the list (core/search-notes.js).
-    Object.assign(finalResults, { stoppedEarly, fullName, otherEnding: useOthers });
+    Object.assign(finalResults, { stoppedEarly, fullName, endingGiven: endings.size > 0, otherEnding: useOthers });
     this.emit('files:complete', { query, files: finalResults, scannedFolders, scannedItems });
     logSearch(this.log, { query, roots, found: finalResults.length, more, checked: scannedFolders, stoppedEarly });
     return finalResults;
