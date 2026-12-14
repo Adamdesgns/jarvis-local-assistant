@@ -911,13 +911,14 @@ class CommandRouter {
   }
 
   #leftAlone(query, matches) {
-    const why = matches[0].exactName && !matches.stoppedEarly
-      ? `More than one file could be “${query},” so I left them all alone. Ask me again with the full name of the one you mean.`
+    const several = Boolean(matches[0].exactName && !matches.stoppedEarly);
+    const why = several
+      ? `More than one file could be “${query},” so I left them all alone. Ask me again with its full name and its folder, like “report.pdf from my downloads”.`
       : matches.stoppedEarly
       ? `I ran out of time before checking every folder, so I can't be sure which one you mean by “${query}.” I left everything alone. Ask me again with its full name, exactly as it's written.`
       : `I couldn't find anything called exactly “${query},” so I left everything alone. These are the closest names.`;
     return this.#result(why, 'documents', {
-      files: matches.slice(0, 5), query, success: false
+      files: matches.slice(0, 5), query, needsChoice: several, success: false
     });
   }
 

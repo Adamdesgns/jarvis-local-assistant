@@ -3,7 +3,7 @@ const { onlyPickedFiles } = require('./file-pick');
 const { runAgent } = require('./agent-loop');
 const { aboutFiles, isFileTool, checkedAnswer, checkedWebAnswer } = require('./file-claims');
 const { maySee } = require('./kept-from');
-const { WEB_SEARCH_TOOL, USE_WEB, NO_WEB, NO_WEB_MODEL, maySearchWeb, onlyOneThing, searchWords, searchWeb, webMessages, sourcesUnder } = require('./web-search');
+const { WEB_SEARCH_TOOL, USE_WEB, NO_WEB, NO_WEB_MODEL, maySearchWeb, severalThings, leftOver, searchWords, searchWeb, webMessages, sourcesUnder } = require('./web-search');
 const { pickModel, explainOllamaError } = require('./ollama-service');
 const { normalizeOllama, normalizeAnthropic, anthropicTools, OpenAIResponsesSession } = require('./brain-adapters');
 
@@ -42,6 +42,34 @@ function accumulateStreamChunk(state, chunk) {
   if (typeof message.content === 'string' && message.content) state.content += message.content;
   if (Array.isArray(message.tool_calls)) state.toolCalls.push(...message.tool_calls);
   return state;
+}
+
+// The brain did the web part and said nothing about the rest. This says only
+// what the tools report: what was saved or opened, and what never worked.
+const DONE = {
+  add_task: (result) => `Added “${result.task?.title}” to your tasks.`,
+  remember_note: (result) => `Saved a note: “${result.saved}”.`,
+  open_application: (result) => result.message || 'Opened it.'
+};
+const NOT_DONE = {
+  add_task: 'Adding a task didn’t work.',
+  remember_note: 'Saving a note didn’t work.',
+  open_application: 'Opening an app didn’t work.'
+};
+function whatWasDone(messages, text, query) {
+  const lines = [];
+  const failed = new Set();
+  for (const message of messages) {
+    if (message.role !== 'tool' || message.name === WEB_SEARCH_TOOL.name) continue;
+    let result = null;
+    try { result = JSON.parse(message.content); } catch {}
+    if (!DONE[message.name]) continue;
+    if (result?.ok) { lines.push(DONE[message.name](result)); failed.delete(message.name); }
+    else failed.add(message.name);
+  }
+  for (const name of failed) lines.push(NOT_DONE[name]);
+  if (!lines.length && query && leftOver(text, query)) lines.push('I only answered the web part of that. Ask me for the rest by itself.');
+  return lines.join(' ');
 }
 
 class AIService {
@@ -530,14 +558,12 @@ class AIService {
       const held = (sent) => !context.untrustedContent && (aboutFiles(text) || sent.some((m) => m.role === 'tool' && isFileTool(m.name)));
       const adapter = { chat: (sent, specs, opts) => this.#ollamaChat(model, sent, specs, opts, controller, held(sent) ? unchecked : context) };
       const messages = this.#initialMessages(text, { ...context, model });
-      const { text: raw, usedTools, passedOn } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep, onlyOneThing: onlyOneThing(text) });
+      const { text: raw, usedTools, passedOn } = await runAgent({ adapter, registry: this.#registryFor(context, text), messages, onStep: context.onStep, severalThings: severalThings(text) });
       if (passedOn.length) {
         // Whatever else he asked for in the same message goes first.
-        const others = usedTools.some((name) => name !== WEB_SEARCH_TOOL.name);
-        const failed = messages.some((m) => m.role === 'tool' && m.name !== WEB_SEARCH_TOOL.name && /^\{"ok":false/.test(m.content));
-        const rest = raw && !/^\W*none\W*$/i.test(raw) ? this.#checked(raw, text, messages, usedTools, context)
-          : !others ? '' : failed ? 'Something else you asked for there didn’t work.' : 'I did the rest of that too.';
         const query = searchWords(passedOn.map((call) => call.arguments?.query), text);
+        const nothing = !raw || /^\W*NONE\b/.test(raw) || /^\W*none\W*$/i.test(raw);
+        const rest = nothing ? whatWasDone(messages, text, query) : this.#checked(raw, text, messages, usedTools, context);
         if (!query && !rest) return await this.#ollamaAgent(text, { ...context, webSearch: 'not this time' });
         const web = query ? await this.#webAnswer(text, query, context, model, controller) : { ok: true, text: 'I didn’t search the web. Ask for that part again in one short sentence.' };
         this.#remember(context, text, [rest, web.noted].filter(Boolean).join('\n\n') || web.text);

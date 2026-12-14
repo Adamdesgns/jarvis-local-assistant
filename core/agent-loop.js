@@ -3,7 +3,7 @@ const { toolSpecs, executeToolCall } = require('./tool-registry');
 // Provider-agnostic multi-step tool loop. The adapter does one round-trip and
 // returns { text, toolCalls }; all control flow (cap, repeat guard, tool
 // execution, forcing a final answer) lives here so every brain behaves alike.
-async function runAgent({ adapter, registry, messages, maxSteps = 8, onStep, onlyOneThing = false }) {
+async function runAgent({ adapter, registry, messages, maxSteps = 8, onStep, severalThings = true }) {
   const specs = toolSpecs(registry || []);
   const seen = new Set();
   const usedTools = [];
@@ -21,7 +21,7 @@ async function runAgent({ adapter, registry, messages, maxSteps = 8, onStep, onl
     // Repeat guard: if every proposed call was already made, stop looping and
     // force a final tool-free answer instead of returning the empty tool turn.
     const fresh = turn.toolCalls.filter((call) => !seen.has(`${call.name}:${JSON.stringify(call.arguments || {})}`));
-    if (!fresh.length) { turn = await adapter.chat(messages, [], { stream: true }); break; }
+    if (!fresh.length) { turn = await adapter.chat(messages, [], { stream: !passedOn.length }); break; }
 
     // Respond to EVERY call in the turn (OpenAI/Anthropic require a result for
     // each), but EXECUTE at most three per round — the fan-out cap the legacy
@@ -47,9 +47,10 @@ async function runAgent({ adapter, registry, messages, maxSteps = 8, onStep, onl
     }
     steps += 1;
     // With only one thing asked for, there is nothing left for the brain to say.
-    if (onlyOneThing && passedOn.length && usedTools.every(passOnNote)) return { text: '', usedTools, steps, passedOn };
+    if (!severalThings && passedOn.length && usedTools.every(passOnNote)) return { text: '', usedTools, steps, passedOn };
     // Next turn: keep tools until the cap; the final call is tool-free to force text.
-    turn = await adapter.chat(messages, steps < maxSteps ? specs : [], { stream: true });
+    // After a passed-on call this is only part of the answer, so it isn't streamed.
+    turn = await adapter.chat(messages, steps < maxSteps ? specs : [], { stream: !passedOn.length });
   }
 
   return { text: String(turn.text || '').trim(), usedTools, steps, passedOn };

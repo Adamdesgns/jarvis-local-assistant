@@ -418,8 +418,25 @@ class ToolService {
     const numbers = said.match(/\d+/g) || [];
     const dotted = wordsOf(said).map((word) => word.split(/[\\/]/).pop()).filter((word) => /[^.]\.[^.]/.test(word));
     const realPlace = places.folderKey(placeIn(said));
-    const doubtful = (fullPath, haystack) => dotted.some((word) => !haystack.includes(word)) || numbers.some((number) => !new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(haystack))
-      || Boolean(realPlace && !isInside(this.knownFolder(realPlace), fullPath));
+    const says = (text, number) => new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(text);
+    const doubtful = (fullPath) => {
+      // Only what is below the folder he approved: a "2" in "D:\Work 2" says
+      // nothing about which file "screenshot 2" is.
+      const root = roots.filter((item) => isInside(item, fullPath)).sort((one, other) => path.resolve(other).length - path.resolve(one).length)[0];
+      const below = tidy(root ? path.relative(root, fullPath) : path.basename(fullPath));
+      const name = tidy(path.basename(fullPath));
+      // "main.rs" is not in "domain.rs" or "main.rs.old".
+      const whole = looksLikeAFile(name) ? [below, below.slice(0, -path.extname(name).length)] : [below];
+      const saysWord = (word) => whole.some((text) => new RegExp(`(?<![\\p{L}\\p{N}.])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}.])`, 'u').test(text));
+      if (dotted.some((word) => !saysWord(word)) || numbers.some((number) => !says(below, number))) return true;
+      // A folder called "2" is not screenshot 2.
+      const words = contentTerms.filter((term) => !/^\d+$/.test(term));
+      if (words.length && !words.some((word) => name.includes(word))) return true;
+      // "13/Invoice 12.pdf" is not invoice 13.
+      const unsaid = (name.match(/\d+/g) || []).some((number) => !numbers.some((item) => Number(item) === Number(number)));
+      if (unsaid && numbers.some((number) => !says(name, number))) return true;
+      return Boolean(realPlace && !isInside(this.knownFolder(realPlace), fullPath));
+    };
     const stems = new Set(ways.map(({ text }) => path.basename(text.replace(/\\/g, '/'), path.extname(text))));
     const results = [];
     // The right name with another ending, for when nothing has the right one.
@@ -455,7 +472,7 @@ class ToolService {
       }
       if (cleaned && name.includes(cleaned)) score += 8;
       if (contentTerms.length && contentNameMatches === 0 && !exactName) return { score: 0, contentNameMatches: 0 };
-      return { score, contentNameMatches, exactName, rank, asSaid, doubtful: !exactName && doubtful(fullPath, haystack) };
+      return { score, contentNameMatches, exactName, rank, asSaid, doubtful: !exactName && doubtful(fullPath) };
     };
 
     const walk = async (directory, depth = 0) => {
@@ -518,7 +535,7 @@ class ToolService {
     const useOthers = best === Infinity && otherEndings.length > 0;
     const finalResults = (useOthers ? [...otherEndings, ...results] : results).slice(0, maxResults);
     // Facts about the whole search, carried on the list (core/search-notes.js).
-    Object.assign(finalResults, { stoppedEarly, fullName, endingGiven: endings.size > 0, otherEnding: useOthers });
+    Object.assign(finalResults, { stoppedEarly, fullName, wantsLatest, endingGiven: endings.size > 0, otherEnding: useOthers });
     this.emit('files:complete', { query, files: finalResults, scannedFolders, scannedItems });
     logSearch(this.log, { query, roots, found: finalResults.length, more, checked: scannedFolders, stoppedEarly });
     return finalResults;

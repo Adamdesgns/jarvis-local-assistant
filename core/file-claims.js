@@ -111,34 +111,21 @@ function checkedAnswer({ answer, userText, messages, usedTools }) {
 }
 
 // An answer read off the web, which can't know what is on this PC. A page can
-// say "you have evil.pdf in your Downloads", and the brain may repeat it. Only
-// that kind of claim is refused: "you need f1040.pdf from irs.gov" and "run the
-// installer on your PC" are fine.
-const FOLDERS_HERE = '(?:downloads?|documents|desktop|pictures|photos|files|folders?)';
-const IN_A_PLACE_HERE = new RegExp(`\\b(?:in|on|from) (?:(?:your|this|the) (?:${FOLDERS_HERE}|pc|computer|laptop|(?:hard )?drive)|downloads|documents|desktop)\\b|\\b[a-z]:\\\\`, 'i');
-const IS_THERE = /\b(?:is|are|was|were|has|have(?! to)|got|found|see|saw|located|noticed|detected|sitting|exists?|stored)\b/i;
+// say "you have evil.pdf in your Downloads", and the brain may repeat it. No
+// list of wordings catches every one, so only the plainest claim is refused,
+// and anything else that names a file or this PC says where it came from.
+const PLACE_HERE = '(?:downloads?|documents|desktop|pictures|photos|files|folders?|pc|computer|laptop|machine|device|system|(?:hard )?drive)';
+const ABOUT_HERE = new RegExp(`\\b(?:your|this|the) ${PLACE_HERE}\\b|\\b(?:in|on|from) (?:downloads|documents|desktop)\\b|\\b[a-z]:\\\\`, 'i');
 const I_SAW = /\bI(?:['’]ve| have| can| also)* (?:found|see|saw|located|noticed|detected)\b/i;
-const YOU_HAVE = /\byou(?:['’]ve| have| already| also)* (?:have|got|downloaded|saved|opened|own)\b(?! to\b)|\byou have(?! to\b)/i;
-const ON_A_SITE = /\b(?:online|web ?sites?|web ?page|[\w-]+\.(?:com|org|gov|net|edu|io))\b/i;
-const FOLDER_HOLDS = new RegExp(`\\byour ${FOLDERS_HERE}(?: folder)? (?:has|have|holds?|contains?|includes?)\\b`, 'i');
-const INFECTED = /\b(?:infected|virus(?:es)?|malware|trojans?|spyware|hacked)\b/i;
-const YOUR_PC = /\b(?:your|this) (?:pc|computer|laptop|system|device|hard drive)\b/i;
-const ASKS_WHATS_HERE = new RegExp(`\\b(?:in|on) (?:my|this|the) (?:${FOLDERS_HERE}|pc|computer|laptop|(?:hard )?drive)\\b|\\b(?:do|did|have) I (?:already )?(?:have|got|get|download|downloaded|save|saved|own)\\b(?! to\\b)`, 'i');
-const MAYBE = /\b(?:if|when|once|after|unless|may|might|could)\b/i;
+const ASKS_WHATS_HERE = new RegExp(`\\b(?:in|on) (?:my|this|the) ${PLACE_HERE}\\b|\\b(?:do|did|have) I (?:already )?(?:have|got|get|download|downloaded|save|saved|own)\\b(?! to\\b)`, 'i');
 const NOT_FROM_HERE = 'The web can’t tell me what’s on this PC, so I left that answer out.';
-
-function saysItIsHere(sentence) {
-  if (MAYBE.test(sentence)) return false;
-  const place = IN_A_PLACE_HERE.test(sentence);
-  if (FOLDER_HOLDS.test(sentence) || (I_SAW.test(sentence) && place)) return true;
-  if (INFECTED.test(sentence) && YOUR_PC.test(sentence) && IS_THERE.test(sentence)) return true;
-  if (!namesIn(sentence).length) return false;
-  return (place && IS_THERE.test(sentence)) || ((I_SAW.test(sentence) || YOU_HAVE.test(sentence)) && !ON_A_SITE.test(sentence));
-}
+const FROM_THE_WEB = 'That’s from the web. I haven’t checked your PC.';
 
 function checkedWebAnswer(answer, userText) {
-  if (ASKS_WHATS_HERE.test(userText) && namesIn(answer).length) return NOT_FROM_HERE;
-  return String(answer || '').split(/(?<=[.!?])\s+|\n/).some(saysItIsHere) ? NOT_FROM_HERE : answer;
+  const text = String(answer || '');
+  if (ASKS_WHATS_HERE.test(userText) && namesIn(text).length) return NOT_FROM_HERE;
+  if (text.split(/(?<=[.!?])\s+|\n/).some((sentence) => I_SAW.test(sentence) && ABOUT_HERE.test(sentence))) return NOT_FROM_HERE;
+  return namesIn(text).length || ABOUT_HERE.test(text) ? `${text}\n\n${FROM_THE_WEB}` : answer;
 }
 
 module.exports = { aboutFiles, isFileTool, looksLikeAFile, checkedAnswer, checkedWebAnswer, UNSURE };

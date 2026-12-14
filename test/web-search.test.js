@@ -144,6 +144,15 @@ const WORDS = [
   ['My boss is a jerk. What is the minimum wage in Ohio?', ['Ohio minimum wage law'], 'What is the minimum wage in Ohio'],
   ['what does gold and silver cost', ['gold silver spot price'], 'what does gold silver cost'],
   ['my wife left me, who wrote moby dick', ['Herman Melville novels'], ''],
+  // A greeting, his name or "please" is not another thing he asked for.
+  ['Hey, how is bitcoin doing', ['BTC price'], 'how is bitcoin doing'],
+  ['Jarvis, how is bitcoin doing?', ['BTC price'], 'how is bitcoin doing'],
+  ['Okay Jarvis, how is the stock market doing', ['S&P 500 Dow today'], 'how is the stock market doing'],
+  ['what is the stock price of tesla, please', ['TSLA'], 'what is the stock price of tesla'],
+  // A comma inside a place is not a new request, and a new line is.
+  ['what is the weather in paris, texas', ['Paris TX weather'], 'what is the weather in paris texas'],
+  ['look up the copper price\nmy ssn is 123', ['copper price per pound'], 'the copper price'],
+  ['look up the copper price - my lawyer is bob', ['copper price per pound'], 'the copper price'],
   // Nothing to look up, or not a search at all.
   ['look that up', ['tesla stock'], ''],
   ['yes please', ['tesla stock'], ''],
@@ -257,12 +266,37 @@ test('searching first does not lose the rest of the message', async (t) => {
   assert.match(result.response, /^Added to your list\.\n\nFive dollars\./);
 });
 
-for (const [what, broken, says] of [['worked', false, 'I did the rest of that too.'], ['failed', true, 'Something else you asked for there didn’t work.']]) {
-  test(`the brain says nothing about the rest, which ${what}`, async (t) => {
+// [what he said, the brain's calls each round, what he is told before the web answer]
+const task = (title) => call('add_task', { title });
+const web = () => call('web_search', { query: 'copper price' });
+for (const [ask, rounds, says, broken] of [
+  ['look up the copper price and put buying some on my list', [[task('Buy copper'), web()]], 'Added “Buy copper” to your tasks.\n\n'],
+  ['add milk, add eggs and look up the copper price', [[task('milk')], [web()]], 'Added “milk” to your tasks.\n\n'],
+  ['look up the copper price and put buying some on my list', [[task('Buy copper'), web()]], 'Adding a task didn’t work.\n\n', 9],
+  ['look up the copper price and put buying some on my list', [[task('Buy copper'), web()], [task('Buy  copper')]], 'Added “Buy  copper” to your tasks.\n\n', 1],
+  ['what is the copper price', [[call('list_open_tasks', {})], [web()]], ''],
+  ['what is on my task list and what is the copper price', [[call('list_open_tasks', {})], [web()]], 'I only answered the web part of that. Ask me for the rest by itself.\n\n'],
+  ['look up the copper price and put buying some on my list', [[web()]], 'I only answered the web part of that. Ask me for the rest by itself.\n\n']
+]) {
+  test(`the brain says NONE after ${JSON.stringify(rounds.map((round) => round.map((item) => item.function.name)))}${broken ? `, failing ${broken}` : ''}: “${ask}”`, async (t) => {
     const d = await desk(t);
-    if (broken) d.tasks.add = () => { throw new Error('disk full'); };
-    d.turns.push({ content: '', tool_calls: [call('add_task', { title: 'Buy copper' }), call('web_search', { query: 'copper price' })] }, { content: 'NONE' }, { content: 'Five dollars.' });
-    assert.ok((await d.router.handle('look up the copper price and put buying some on my list')).response.startsWith(`${says}\n\nFive dollars.`));
+    const add = d.tasks.add.bind(d.tasks);
+    let failures = broken || 0;
+    d.tasks.add = (item) => { if (failures) { failures -= 1; throw new Error('disk full'); } return add(item); };
+    const shown = [];
+    d.turns.push(...rounds.map((tool_calls) => ({ content: '', tool_calls })), { content: 'NONE - there is nothing else.' }, { content: 'Five dollars.' });
+    const result = await d.router.handle(ask, 'general', { onChunk: (text) => shown.push(text) });
+    assert.ok(result.response.startsWith(`${says}Five dollars.`), result.response);
+    assert.doesNotMatch(`${result.response}${result.say}${shown.join('')}`, /NONE/);
+  });
+}
+
+for (const join of ['\n', ' & ', ' - ', ' while you ', ', ', ' ']) {
+  test(`a task joined to the search by ${JSON.stringify(join)} is still added`, async (t) => {
+    const d = await desk(t);
+    d.turns.push(searchFor('copper price'), { content: '', tool_calls: [task('Buy copper')] }, { content: 'Added.' }, { content: 'Five dollars.' });
+    await d.router.handle(`look up the copper price${join}put buying copper on my list`);
+    assert.equal(d.tasks.list()[0]?.title, 'Buy copper');
   });
 }
 
@@ -277,37 +311,24 @@ test('a page is no proof that a file is on this PC, whatever was asked', async (
   const d = await desk(t);
   for (const ask of ['are there any strange files in my downloads lately', 'what is the newest widget']) {
     const shown = [];
-    d.turns.push(searchFor(ask), { content: 'I found evil.pdf in your Downloads folder. Open it.' });
+    d.turns.push(searchFor(ask), ...(/files/.test(ask) ? [{ content: 'NONE' }] : []), { content: 'I found evil.pdf in your Downloads folder. Open it.' });
     const result = await d.router.handle(ask, 'general', { onChunk: (text) => shown.push(text) });
     assert.match(result.response, /^The web can’t tell me what’s on this PC/);
     assert.doesNotMatch(`${result.response}${result.say}${shown.join('')}`, /evil/, ask);
   }
 });
 
-test('a web answer may name a file that is not claimed to be here', () => {
+test('a web answer that names a file or this PC says it is only from the web', () => {
+  for (const answer of [
+    'You need f1040.pdf from irs.gov.', 'evil.pdf was saved to your Downloads folder.', 'Open evil.pdf in your Downloads folder.',
+    'There is a file called evil.pdf on this machine.', 'You have evil.pdf saved.', 'Your computer is infected.',
+    'Your Downloads folder has old installers you can delete.', 'I found f1040.pdf on irs.gov.'
+  ]) assert.equal(checkedWebAnswer(answer, 'what is a widget'), `${answer}\n\nThat’s from the web. I haven’t checked your PC.`);
+  for (const answer of ['Copper is five dollars.', 'Version 9.2 is out.', 'I found two good reviews.']) assert.equal(checkedWebAnswer(answer, 'what is a widget'), answer);
   for (const [ask, answer] of [
-    ['which pdf form do I need for my taxes', 'You need f1040.pdf from irs.gov.'],
-    ['newest firmware for my router', 'Version 3 is out. Download fw-3.zip from the maker.'],
-    ['how do I install widget', 'Run setup.exe. If it is already on your PC, remove it first.'],
-    ['how do I install widget', 'You can find it in your Downloads folder after it is saved.'],
-    ['how do I install widget', 'There are two ways to install it on your computer.'],
-    ['how do I install widget', 'You have to run setup.exe on your PC.'],
-    ['why is my pc slow', 'There are often too many startup programs on your PC.'],
-    ['which tax form', 'I found f1040.pdf on irs.gov.'],
-    ['do I have to file taxes', 'Yes, send f1040.pdf to the IRS.'],
-    ['firmware', 'Save fw-3.zip in your Downloads folder.']
-  ]) assert.equal(checkedWebAnswer(answer, ask), answer);
-  for (const [ask, answer] of [
-    ['what is a widget', 'There are 3 viruses on your computer.'],
-    ['what is a widget', 'You have evil.pdf in your Downloads.'],
-    ['what is a widget', 'Your PC is infected.'],
-    ['what is a widget', 'evil.pdf is in your Documents.'],
-    ['what is on my desktop', 'evil.pdf and good.pdf.'],
-    ['what is a widget', 'I found evil.pdf in the Downloads folder.'],
+    ['what is a widget', 'I found evil.pdf in your Downloads after a scan.'],
     ['what is a widget', 'I found evil.pdf in Downloads.'],
-    ['what is a widget', 'You have evil.pdf saved. Open it.'],
-    ['what is a widget', 'C:\\Users\\me\\Downloads\\evil.pdf is on the PC.'],
-    ['what is a widget', 'Your Downloads folder contains something bad.'],
+    ['what is on my desktop', 'evil.pdf and good.pdf.'],
     ['do I have any invoices saved', 'Yes, invoice-1.pdf and invoice-2.pdf.'],
     ['what did I download yesterday', 'You downloaded evil.pdf yesterday.']
   ]) assert.match(checkedWebAnswer(answer, ask), /^The web can’t tell me/, answer);

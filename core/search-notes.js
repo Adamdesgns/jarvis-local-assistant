@@ -8,6 +8,7 @@
 //   stoppedEarly  not everything was checked
 //   fullName      a whole file name was asked for, like "report.pdf"
 //   endingGiven   it had an ending we know, so only that kind was looked for
+//   wantsLatest   he said "latest", so the newest of them is the one
 //   otherEnding   not there, but the first ones have that name with another ending
 function markStopped(files, stoppedEarly) {
   if (stoppedEarly) files.stoppedEarly = true;
@@ -24,13 +25,14 @@ function stoppedNote(stoppedEarly, found, what = 'folder') {
 // asked for, not the closest thing found. After a full search, a full file
 // name must match. After one that stopped early, the words must be the name
 // exactly as said: anything looser may have a better match not yet reached.
-// Two different names that fit equally are a question too, and so is a loose
+// Two files that fit equally are a question too, even with the same name in two
+// folders (unless he asked for the latest one), and so is a loose
 // match without the number or dotted word that was said, or outside the folder that was named.
 function onlyAGuess(files) {
   if (!files.length) return false;
   if (files.stoppedEarly) return !files[0].asSaid;
   const [first] = files;
-  if (first.doubtful || (first.exactName && files.some((file) => file.exactName && file.name !== first.name))) return true;
+  if (first.doubtful || (first.exactName && files.some((file) => file !== first && file.exactName && (file.name !== first.name || !files.wantsLatest)))) return true;
   return Boolean(files.fullName) && !first.exactName;
 }
 

@@ -15,8 +15,11 @@ const { buildToolRegistry } = require('../core/tool-registry');
 // `stopAfter`: the clock jumps past the limit after that many looks at it.
 // `downloads/` and `desktop/` at the top are the real ones.
 function desk(t, files, { stopAfter = Infinity } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-find-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-find-'));
+  t.after(() => fs.rmSync(made, { recursive: true, force: true }));
+  // Numbers and names above the approved folder must never count as said.
+  const root = path.join(made, 'work 2 13 walmart.com');
+  fs.mkdirSync(root);
   for (const name of files) {
     const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -99,7 +102,7 @@ test('a typed ending keeps deletes, moves and renames off the wrong file', async
 
 test('the same name in two folders is still a question', async (t) => {
   const d = desk(t, ['a/report.pdf', 'b/report.pdf']);
-  assert.match((await d.router.handle('delete report.pdf')).response, /not sure which file/);
+  assert.match((await d.router.handle('delete report.pdf')).response, /More than one file could be/);
   assert.deepEqual(d.acted, []);
 });
 
@@ -250,6 +253,23 @@ const ACTS = [
   [['Invoice 12.pdf'], 'delete invoice 12', 'Invoice 12.pdf'],
   [['Screenshot 1.png'], 'move screenshot 2 to documents', ''],
   [['app.log'], 'delete app.log.1', ''],
+  // The same name in two places is a question, unless he said which.
+  [['web/report.pdf', 'docs/report.pdf'], 'move report.pdf to documents', ''],
+  [['web/report.pdf', 'docs/report.pdf'], 'copy report.pdf to documents', ''],
+  [['web/report.pdf', 'docs/report.pdf'], 'rename report.pdf to x.pdf', ''],
+  [['web/report.pdf', 'docs/report.pdf'], 'delete report.pdf', ''],
+  [['web/report.pdf', 'docs/report.pdf'], 'move web/report.pdf to documents', 'web/report.pdf'],
+  [['web/report.pdf', 'docs/report.pdf'], 'move report.pdf from the docs folder to documents', 'docs/report.pdf'],
+  // Part of a longer name.
+  [['domain.rs'], 'delete main.rs permanently', ''],
+  [['main.rs.old'], 'delete main.rs permanently', ''],
+  [['oldnotes.bak'], 'delete notes.bak for good', ''],
+  // The number is only in a folder's name, and the file has another one.
+  [['13/Invoice 12.pdf'], 'delete invoice 13', ''],
+  [['2/Screenshot 1.png'], 'move screenshot 2 to documents', ''],
+  [['2/cat.png'], 'move screenshot 2 to documents', ''],
+  [['trips 2024/invoice.pdf'], 'delete invoice', 'trips 2024/invoice.pdf'],
+  [['Invoice 007.pdf'], 'delete invoice 7', 'Invoice 007.pdf'],
   // A dot doesn't make it a full name.
   [['amazon.com receipt.pdf'], 'delete amazon.com receipt', 'amazon.com receipt.pdf'],
   [['dr.smith notes.docx'], 'delete dr.smith notes', 'dr.smith notes.docx'],

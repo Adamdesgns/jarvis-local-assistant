@@ -63,19 +63,23 @@ const SMALL_WORDS = new Set(`a an the of for in on at to from by with and or is 
   latest current currently newest recent recently today todays tonight now right just info information update updates date year
   yes yeah yep no ok okay sure thanks thank hey hi hello something anything more again one`.split(/\s+/).map(plain));
 const isSmall = (word) => SMALL_WORDS.has(plain(word)) || /^20\d\d$/.test(word);
-const LEAD_IN = /^(?:(?:hey|ok|okay|please|jarvis|and|so|(?:can|could|would|will) you|i (?:want|need) you to|(?:search|check)(?: (?:the )?(?:web|internet|online))?(?: for)?|look up|google|tell me|show me|find out)[\s,]+)+/i;
+const LEAD_IN = /^(?:(?:hey|hi|hello|ok|okay|please|jarvis|and|so|(?:can|could|would|will) you|i (?:want|need) you to|(?:search|check)(?: (?:the )?(?:web|internet|online))?(?: for)?|look up|google|tell me|show me|find out)(?:[\s,:!.]+|$))+/i;
 const MOST_WORDS = 25;
-// Where one thing he asked for ends and the next may start.
-const NEXT_THING = /[;!?]+\s*|[,.:]+(?:\s+|$)|\s+(?:and|then|also|plus)\s+/i;
-const partsOf = (message) => String(message || '').split(NEXT_THING).map((part) => part.trim()).filter(Boolean);
-const onlyOneThing = (message) => partsOf(message.replace(LEAD_IN, '')).length < 2;
+// Where one thing he asked for ends and the next may start. A comma only counts
+// before a new request: "paris, texas" is one place.
+const STARTS = "(?:and|then|also|please|what|what['’]s|who|who['’]s|which|when|where|why|how|is|are|do|does|did|can|could|will|would|add|put|remind|remember|note|save|look|search|check|find|get|tell|show|open|play|set|make|create|write|delete|move|send|call|google|i|my)";
+const NEXT_THING = new RegExp(`\\s*[\\n;!?]+\\s*|\\.+(?:\\s+|$)|[,:]+\\s+(?=${STARTS}\\b)|[,:]+\\s*$|\\s+(?:and|then|also|plus|&|-|–|—|while you|after that)\\s+`, 'i');
+const partsOf = (message) => String(message || '').trim().replace(LEAD_IN, '').split(NEXT_THING).map((part) => part.trim()).filter((part) => wordsIn(part).some((word) => !isSmall(word)));
+// A word for something he may want done besides the search.
+const ALSO_DO = /\b(?:add|put|remind|reminder|remember|note|notes|save|open|start|task|tasks|list|lists|file|files|folder)\b/i;
+const severalThings = (message) => partsOf(message).length > 1 || ALSO_DO.test(message);
 
 // What to search for, made only of words from his message. The brain picks
 // them, but if it wants any real word he didn't say ("TSLA" for his "tesla"),
 // leaving that word out would search for something else. Then his own words are
 // the search, from the parts of the message it is about: "add calling my lawyer
-// to my list and look up the copper price" sends "the copper price". Empty when there is nothing in it to look up, or it is too
-// long to be a search.
+// to my list and look up the copper price" sends "the copper price". Empty when
+// there is nothing in it to look up, or it is too long to be a search.
 function searchWords(asked, message) {
   const his = wordsIn(message);
   const kept = new Map();
@@ -91,6 +95,12 @@ function searchWords(asked, message) {
   const about = parts.length < 2 ? parts : parts.filter((part) => wordsIn(part).some((word) => !isSmall(word) && kept.has(plain(word))));
   const whole = about.flatMap((part) => wordsIn(part.replace(LEAD_IN, '')));
   return whole.length <= MOST_WORDS && whole.some((word) => !isSmall(word)) ? whole.join(' ').slice(0, 300).trim() : '';
+}
+
+// Whether part of his message has nothing to do with what was searched.
+function leftOver(message, query) {
+  const searched = new Set(wordsIn(query).filter((word) => !isSmall(word)).map(plain));
+  return partsOf(message).some((part) => !wordsIn(part).some((word) => searched.has(plain(word))));
 }
 
 const oneLine = (value, most) => String(value || '').replace(/[\s\p{C}]+/gu, ' ').trim().slice(0, most);
@@ -156,4 +166,4 @@ function sourcesUnder(answer, query, results) {
   return `${answer}\n\nSearched the web for “${query}”:\n${results.map((item) => `- ${item.title}: ${item.url}`).join('\n')}`;
 }
 
-module.exports = { WEB_SEARCH_TOOL, searchPage, maySearchWeb, onlyOneThing, searchWords, USE_WEB, NO_WEB, NO_WEB_MODEL, searchWeb, webMessages, sourcesUnder };
+module.exports = { WEB_SEARCH_TOOL, searchPage, maySearchWeb, severalThings, leftOver, searchWords, USE_WEB, NO_WEB, NO_WEB_MODEL, searchWeb, webMessages, sourcesUnder };

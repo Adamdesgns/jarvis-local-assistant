@@ -1,6 +1,6 @@
 # JARVIS Changelog
 
-## Unreleased
+## 0.20.8 — December 14, 2026
 
 ### Fixed — finding a file by its full name
 - "Find pageHash.txt" now looks for that file. Before, the "txt" part matched
@@ -11,6 +11,8 @@
 - "Delete report.pdf from my downloads" means your real Downloads folder, not a
   folder with that name inside an old backup.
 - "Delete invoice 13" no longer picks Invoice 12.
+- The same file name in two folders? Move, copy, and rename now ask which one,
+  like delete already did.
 - If only the ending is different, he shows you the file instead of opening it.
 
 ### Fixed — searches that stopped early kept quiet about it
@@ -34,6 +36,8 @@
   remembered, so a web page can't make JARVIS do anything.
 - Requests that start with "ollama:" and scheduled tasks never search.
 - Ask in one go: "how old is he?" searches for just those words.
+- An answer from the web that mentions a file or your PC says it hasn't checked
+  your PC.
 
 ## 0.20.7 — December 11, 2026
 
