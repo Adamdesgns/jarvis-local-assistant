@@ -13,6 +13,7 @@ const { buildToolRegistry } = require('../core/tool-registry');
 // had finished.
 
 // `stopAfter`: the clock jumps past the limit after that many looks at it.
+// `downloads/` and `desktop/` at the top are the real ones.
 function desk(t, files, { stopAfter = Infinity } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-find-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -30,7 +31,7 @@ function desk(t, files, { stopAfter = Infinity } = {}) {
   const opened = [];
   const acted = [];
   const where = [];
-  const tools = new ToolService({ config, shell: {}, app: {}, log, now });
+  const tools = new ToolService({ config, shell: {}, app: {}, log, now, knownFolder: (key) => path.join(root, key) });
   tools.openPath = async (target) => { opened.push(path.basename(target)); return { ok: true }; };
   const documents = new DocumentService({ config, shell: {}, log, now });
   documents.canRecycle = () => ({ ok: true });
@@ -204,7 +205,10 @@ const ACTS = [
   [['my report.pdf', 'report.pdf'], 'delete the file called my report.pdf', 'my report.pdf'],
   [['my report.pdf', 'report.pdf'], 'delete the file named "my report.pdf"', 'my report.pdf'],
   [['report.pdf'], 'delete the file called my report.pdf', ''],
-  [['document plan.txt', 'plan.txt'], 'delete the document plan.txt', 'document plan.txt'],
+  [['document plan.txt', 'plan.txt'], 'delete the document plan.txt', ''],
+  [['file report.pdf', 'report.pdf'], 'move the file report.pdf to documents', ''],
+  [['document plan.txt'], 'delete the document plan.txt', 'document plan.txt'],
+  [['report.pdf', 'other.pdf'], 'delete the pdf called report.pdf', 'report.pdf'],
   [['report.pdf'], 'delete that report.pdf', 'report.pdf'],
   [['project.v2/', 'project.txt'], 'move the folder project.v2 to documents', 'project.v2'],
   // A workspace name says where to look.
@@ -219,7 +223,26 @@ const ACTS = [
   [['trip_report.pdf', 'report.pdf'], 'delete trip report.pdf', 'trip_report.pdf'],
   [['trip_report.pdf', 'trip-report.pdf'], 'delete trip report.pdf', ''],
   [['app.txt'], 'delete app.properties', ''],
-  [['app.txt'], 'delete app.001', '']
+  [['app.txt'], 'delete app.001', ''],
+  // "My downloads" is the real one, and the file sits right in it.
+  [['backup/downloads/report.pdf', 'downloads/other.txt'], 'delete report.pdf from my downloads folder', ''],
+  [['backup/downloads/report.pdf', 'downloads/report.pdf'], 'move report.pdf from downloads to documents', 'downloads/report.pdf'],
+  [['backup/downloads/tax return.pdf'], 'delete tax return from my downloads', ''],
+  [['desktop/projects/site/index.html'], 'delete index.html from my desktop', ''],
+  [['desktop/index.html', 'desktop/projects/site/index.html'], 'delete index.html from my desktop', 'desktop/index.html'],
+  [['docs/old/report.pdf'], 'delete report.pdf from docs', ''],
+  // A different character, or a number he didn't say.
+  [['x\u00b2.pdf'], 'delete x2.pdf', ''],
+  [['draft.pdf'], 'delete _draft.pdf', ''],
+  [['Invoice 12.pdf'], 'delete invoice 13', ''],
+  [['Invoice 12.pdf'], 'delete invoice 12', 'Invoice 12.pdf'],
+  [['Screenshot 1.png'], 'move screenshot 2 to documents', ''],
+  [['app.log'], 'delete app.log.1', ''],
+  // A dot doesn't make it a full name.
+  [['amazon.com receipt.pdf'], 'delete amazon.com receipt', 'amazon.com receipt.pdf'],
+  [['dr.smith notes.docx'], 'delete dr.smith notes', 'dr.smith notes.docx'],
+  [['meeting 10.30am.txt'], 'delete meeting 10.30am', 'meeting 10.30am.txt'],
+  [['plan v1.2b.pdf'], 'move plan v1.2b to documents', 'plan v1.2b.pdf']
 ];
 for (const [files, ask, wanted] of ACTS) {
   test(`"${ask}" with ${files.join(' and ')}: ${wanted || 'nothing is touched'}`, async (t) => {

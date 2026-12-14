@@ -24,10 +24,14 @@ function stoppedNote(stoppedEarly, found, what = 'folder') {
 // asked for, not the closest thing found. After a full search, a full file
 // name must match. After one that stopped early, the words must be the name
 // exactly as said: anything looser may have a better match not yet reached.
+// Two different names that fit equally are a question too, and so is a loose
+// match without the number that was said, or outside the folder that was named.
 function onlyAGuess(files) {
   if (!files.length) return false;
   if (files.stoppedEarly) return !files[0].asSaid;
-  return Boolean(files.fullName) && !files[0].exactName;
+  const [first, second] = files;
+  if (first.doubtful || (first.exactName && second?.exactName && first.name !== second.name)) return true;
+  return Boolean(files.fullName) && !first.exactName;
 }
 
 // The activity list shows only `command`, so the facts go there.

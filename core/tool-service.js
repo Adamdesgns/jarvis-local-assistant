@@ -5,7 +5,8 @@ const appFinder = require('./app-finder');
 const { cleanFocusApps, focusLabel } = require('../src/shortcuts');
 const { looksLikeAFile } = require('./file-claims');
 const { logSearch } = require('./search-notes');
-const { LATEST, tidy, wordsOf, hasFullName, readings, rankOf } = require('./file-names');
+const places = require('./known-folders');
+const { LATEST, tidy, wordsOf, splitPlace, hasFullName, readings, rankOf } = require('./file-names');
 
 const SKIP_DIRECTORIES = new Set([
   '.git', '.svn', 'node_modules', 'AppData', '$Recycle.Bin',
@@ -70,8 +71,13 @@ function fileInfo(fullPath, entry, stats) {
   };
 }
 
+function isInside(folder, target) {
+  const rest = path.relative(path.resolve(folder), path.resolve(target));
+  return rest !== '' && rest.split(path.sep)[0] !== '..' && !path.isAbsolute(rest);
+}
+
 class ToolService {
-  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform, log, now }) {
+  constructor({ config, shell, app, emit, launchProcess, isInstalled, platform, log, now, knownFolder }) {
     this.config = config;
     this.shell = shell;
     this.app = app;
@@ -81,6 +87,7 @@ class ToolService {
     this.platform = platform || process.platform;
     this.log = log;
     this.now = now || Date.now;
+    this.knownFolder = knownFolder || places.knownFolder;
   }
 
   setEmitter(emit) {
@@ -367,6 +374,18 @@ class ToolService {
     });
   }
 
+  // Is the file in the place that was named? "My downloads" is the real one,
+  // not a folder of that name in an old backup, and the file sits right in it.
+  // A workspace is everything inside it.
+  #isIn(place, fullPath, workspaces) {
+    const same = (one, other) => path.relative(path.resolve(one), path.resolve(other)) === '';
+    const folder = path.dirname(fullPath);
+    const key = places.folderKey(place);
+    if (key) return same(folder, this.knownFolder(key));
+    if (workspaces.has(place)) return isInside(workspaces.get(place), fullPath);
+    return tidy(path.basename(folder)) === place;
+  }
+
   async searchFiles(query, maxResults = 60) {
     const said = tidy(query);
     const wantsLatest = LATEST.test(said);
@@ -392,7 +411,13 @@ class ToolService {
     // called "invoices" still searches for invoices).
     const withoutProjectTerms = terms.filter((term) => !projectTerms.has(term));
     const contentTerms = withoutProjectTerms.length ? withoutProjectTerms : terms;
-    const ways = readings(said, projectTerms);
+    const workspaces = new Map(Object.entries(settings.projects || {}).map(([name, folder]) => [tidy(name), folder]));
+    const ways = readings(said, [...workspaces.keys()]);
+    // For a loose name these only decide whether a file may be changed.
+    const numbers = said.match(/\d+/g) || [];
+    const realPlace = places.folderKey(splitPlace(said)[1]);
+    const doubtful = (fullPath, haystack) => numbers.some((number) => !new RegExp(`(?<!\\d)0*${number}(?!\\d)`).test(haystack))
+      || Boolean(realPlace && !isInside(this.knownFolder(realPlace), fullPath));
     const stems = new Set(ways.map(({ text }) => path.basename(text.replace(/\\/g, '/'), path.extname(text))));
     const results = [];
     // The right name with another ending, for when nothing has the right one.
@@ -411,8 +436,10 @@ class ToolService {
     const scoreEntry = (entryName, fullPath, isFolder) => {
       const name = tidy(entryName);
       const haystack = tidy(fullPath);
-      const rank = rankOf(ways, name, haystack);
-      const exactName = rank === 0 || (fullName && rank > 0);
+      const isIn = (place) => this.#isIn(place, fullPath, workspaces);
+      const rank = rankOf(ways, name, haystack, isIn);
+      const asSaid = rankOf(ways.slice(0, 1), name, haystack) === 0;
+      const exactName = asSaid || (fullName && rank >= 0);
       if (endings.size && !endings.has(path.extname(name)) && !exactName) {
         return { score: 0, contentNameMatches: 0, otherEnding: !isFolder && stems.has(path.parse(name).name) };
       }
@@ -426,7 +453,7 @@ class ToolService {
       }
       if (cleaned && name.includes(cleaned)) score += 8;
       if (contentTerms.length && contentNameMatches === 0 && !exactName) return { score: 0, contentNameMatches: 0 };
-      return { score, contentNameMatches, exactName, rank };
+      return { score, contentNameMatches, exactName, rank, asSaid, doubtful: !exactName && doubtful(fullPath, haystack) };
     };
 
     const walk = async (directory, depth = 0) => {
@@ -455,7 +482,7 @@ class ToolService {
         if (match.score > 0) {
           let stats;
           try { stats = await fs.promises.stat(fullPath); } catch {}
-          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName, asSaid: match.rank === 0, rank: match.rank });
+          results.push({ ...fileInfo(fullPath, entry, stats), score: match.score, contentNameMatches: match.contentNameMatches, exactName: match.exactName, asSaid: match.asSaid, rank: match.rank, doubtful: match.doubtful });
           if (results.length > maxResults) more = true;
           results.sort((a, b) => b.score - a.score || new Date(b.modifiedAt || 0) - new Date(a.modifiedAt || 0));
           if (results.length > maxResults * 3) results.length = maxResults * 2;

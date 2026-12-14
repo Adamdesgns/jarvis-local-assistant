@@ -8,6 +8,9 @@
 - Give a full file name to delete, move, copy, or rename, and he acts on that
   file or leaves everything alone. "Delete report.pdf" can no longer pick
   report.docx because it was the closest thing there.
+- "Delete report.pdf from my downloads" means your real Downloads folder, not a
+  folder with that name inside an old backup.
+- "Delete invoice 13" no longer picks Invoice 12.
 - If only the ending is different, he shows you the file instead of opening it.
 
 ### Fixed — searches that stopped early kept quiet about it
