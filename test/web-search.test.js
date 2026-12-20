@@ -9,7 +9,7 @@ const { MemoryStore } = require('../core/memory-store');
 const { TaskStore } = require('../core/task-store');
 const { AIService } = require('../core/ai-service');
 const { buildToolRegistry } = require('../core/tool-registry');
-const { searchPage, searchWords, searchWeb } = require('../core/web-search');
+const { searchPage, searchWords, searchWeb, plainWebAnswer } = require('../core/web-search');
 const { checkedWebAnswer } = require('../core/file-claims');
 const { DEFAULT_SETTINGS } = require('../core/defaults');
 
@@ -404,4 +404,117 @@ test('a model that cannot use tools is told it cannot search', async (t) => {
   assert.match(asked[0].messages[0].content, /use web_search/);
   assert.doesNotMatch(asked[1].messages[0].content, /use web_search/);
   assert.match(asked[1].messages[0].content, /can't use tools/);
+});
+
+// From a tester's run against a real SearXNG and a small local model.
+
+const MARTIN = { title: 'Paul Martin (1938-2026)', url: 'https://www.cbc.ca/martin', content: 'Former prime minister Paul Martin died December 13, 2026, aged 88.' };
+
+test('"without enumerating links, ..." is one question: one answer, no second guess beside it', async (t) => {
+  const d = await desk(t, { answer: json({ results: [MARTIN] }) });
+  d.turns.push(searchFor('Paul Martin die'), { content: 'Paul Martin died on December 13, 2026, at 88.' }, { content: 'I couldn’t find a specific date for Paul Martin’s death.' });
+  const result = await d.router.handle('without enumerating links, when did Paul Martin die?');
+  assert.equal(result.say, 'Paul Martin died on December 13, 2026, at 88.');
+  assert.doesNotMatch(result.response, /couldn.t find/);
+  assert.equal(d.ollama.length, 2, 'the search turn and the web answer, nothing else');
+  assert.equal(d.asked.at(-1), 'Paul Martin die');
+});
+
+test('beside a web answer, the brain\'s own "I couldn\'t find it" is dropped', async (t) => {
+  const d = await desk(t, { answer: json({ results: [MARTIN] }) });
+  d.turns.push(searchFor('Paul Martin die'), { content: 'I couldn’t find a specific date for Paul Martin’s death.' }, { content: 'Paul Martin died on December 13, 2026.' });
+  const result = await d.router.handle('when did Paul Martin die, and what should I cook tonight');
+  assert.doesNotMatch(result.response, /couldn.t find/);
+  assert.match(result.response, /^I only answered the web part of that\. Ask me for the rest by itself\.\n\nPaul Martin died on December 13, 2026\./);
+});
+
+test('a list of page titles the model writes anyway is taken out, so it is not read aloud', async (t) => {
+  const pages = [{ title: 'CTV News - Breaking News and Video, Canada News Today', url: 'https://www.ctvnews.ca/', content: 'Budget vote set for Tuesday.' }, { title: 'Victoria Times Colonist', url: 'https://www.timescolonist.com/', content: 'Ferry fares rise.' }];
+  const d = await desk(t, { answer: json({ results: pages }) });
+  d.turns.push(searchFor('news headlines'), { content: 'Top stories: a budget vote on Tuesday and higher ferry fares [1][2].\n\nLink:\n1. CTV News - Breaking News and Video, Canada News Today\n2. Victoria Times Colonist\nSee https://www.ctvnews.ca/ for more. Links 1, 2.' });
+  const result = await d.router.handle('what are today\'s news headlines');
+  assert.equal(result.say, 'Top stories: a budget vote on Tuesday and higher ferry fares.');
+  assert.match(result.response, /\n\nSearched the web for “news headlines”:\n- CTV News/, 'the sources are still on the screen');
+});
+
+test('nothing but a list of titles: he says there was no clear answer', async (t) => {
+  const d = await desk(t);
+  d.turns.push(searchFor('newest widget version'), { content: 'Links:\n1. Widget 9 is out' });
+  const result = await d.router.handle('what is the newest widget version');
+  assert.equal(result.say, 'The search found pages, but no clear answer in them. They’re listed below.');
+});
+
+test('the results are not numbered, and the model is told they beat its memory', async (t) => {
+  const d = await desk(t, { answer: json({ results: [MARTIN, PAGE] }) });
+  d.turns.push(searchFor('Paul Martin die'), { content: 'He died on December 13, 2026.' });
+  await d.router.handle('when did Paul Martin die');
+  const [system, user] = d.ollama.at(-1).messages;
+  assert.match(system.content, /newer than your training/);
+  assert.match(system.content, /Copy names, numbers, dates and ages exactly/);
+  assert.match(system.content, /Never say you couldn't find something and then give it/);
+  assert.match(system.content, /news or headlines, name the actual stories/);
+  assert.doesNotMatch(user.content, /^\d+\.\s/m);
+  assert.match(user.content, /From cbc\.ca, "Paul Martin \(1938-2026\)":\nFormer prime minister/);
+});
+
+test('"ollama:" is told it can\'t search the web, and not to go through his files instead', async (t) => {
+  const d = await desk(t);
+  d.turns.push({ content: 'I can’t search the web for this one.' });
+  await d.router.handle('ollama: look up the latest version of SearXNG');
+  assert.match(d.ollama.at(-1).messages[0].content, /Nothing leaves this PC for this message, so you can't search the web\..*Don't look in his files instead/);
+  assert.deepEqual(d.asked, []);
+});
+
+test('"web search" in front is not part of what is searched', () => {
+  // When the brain asks for a word he didn't say, his own words are searched.
+  assert.equal(searchWords(['POTUS'], 'web search who is the president of the united states'), 'who is the president of the united states');
+  assert.equal(searchWords(['SearXNG release'], 'web search: latest searxng version'), 'latest searxng version');
+});
+
+test('a question about earlier search results gets a straight answer, not a file search', async (t) => {
+  const d = await desk(t);
+  for (const ask of ['According to the fifth search result, what is the name of the president mentioned in the title?', 'Summarize what the first search result says about the current president in two sentences.']) {
+    const result = await d.router.handle(ask);
+    assert.equal(result.response, 'I don’t keep search results after I answer, so I can’t look back at them. Ask me the question itself and I’ll search again.', ask);
+  }
+  assert.equal(d.ollama.length, 0);
+  d.turns.push({ content: 'Okay.' });
+  const file = await d.router.handle('find my first result.docx');
+  assert.doesNotMatch(file.response, /don’t keep search results/, 'a file name is a file question');
+});
+
+// From the review of the fixes above.
+
+test('a headline he asked for is kept, even when it is a page title', () => {
+  const results = [{ title: 'Carney unveils federal budget', url: 'https://www.cbc.ca/a' }, { title: 'Bitcoin', url: 'https://coindesk.com/b' }];
+  const answer = 'Here are today\'s top stories:\n- Carney unveils federal budget (CBC)\n1. Bitcoin is at 91,000 dollars today.';
+  assert.equal(plainWebAnswer(answer, results), answer);
+  assert.equal(plainWebAnswer('The bridge links 2 islands (3).', results), 'The bridge links 2 islands (3).');
+  assert.equal(plainWebAnswer('Up 2% today [1].\n\nSources:\n- Bitcoin - coindesk.com\n- Carney unveils federal budget\n\nSource 1.', results), 'Up 2% today.');
+});
+
+test('a topic that sounds like "keep it short" is still searched', () => {
+  for (const [said, sent] of [
+    ['search for short ribs recipes', 'short ribs recipes'],
+    ['look up brief history of time author', 'brief history of time author'],
+    ['google without remorse cast', 'without remorse cast'],
+    ['web search concise oxford dictionary price', 'concise oxford dictionary price'],
+    ['be brief', 'be brief']
+  ]) assert.equal(searchWords(['ZZZ'], said), sent, said);
+});
+
+test('"I don\'t see any" is kept when the brain really looked', async (t) => {
+  const d = await desk(t, { answer: json({ results: [MARTIN] }) });
+  d.turns.push({ content: '', tool_calls: [call('list_open_tasks', {}), call('web_search', { query: 'Paul Martin die' })] }, { content: 'I don’t see any tasks due today.' }, { content: 'Paul Martin died on December 13, 2026.' });
+  const result = await d.router.handle('what tasks are due today, and when did Paul Martin die');
+  assert.match(result.response, /^I don’t see any tasks due today\.\n\nPaul Martin died/);
+});
+
+test('commands and new searches are never mistaken for questions about earlier results', async (t) => {
+  const d = await desk(t);
+  for (const ask of ['what are the search results for copper prices', 'show me the latest web results on the election', 'click the first link', 'open the third link in my bookmarks', 'remind me tomorrow to check the second result from the lab', 'add a task to review the first source draft', 'improve the search results page in my app']) {
+    d.turns.push({ content: 'Okay.' });
+    const result = await d.router.handle(ask);
+    assert.doesNotMatch(result.response || '', /don’t keep search results/, ask);
+  }
 });

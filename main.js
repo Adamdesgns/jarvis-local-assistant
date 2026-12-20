@@ -55,6 +55,7 @@ const { ScheduleStore } = require('./core/schedule-store');
 const { ScheduleService } = require('./core/schedule-service');
 const { NightShiftService } = require('./core/night-shift');
 const { HeartbeatService, buildDefaultChecks } = require('./core/heartbeat');
+const { Clock, parseOffset } = require('./core/clock');
 const QRCode = require('qrcode');
 
 // Chromium's native Windows window-occlusion tracker is a separate mechanism
@@ -87,6 +88,8 @@ let widgetWindow;
 let tray;
 let isQuitting = false;
 let config;
+// Which time zone answers and the screen use (core/clock.js).
+let clock;
 let log;
 let transcript;
 let memory;
@@ -748,6 +751,7 @@ function setupIpc() {
     voiceStatus: localVoice.getStatus(),
     cloudConfigured: Boolean(config.getSecret('openaiKey')),
     anthropicConfigured: Boolean(config.getSecret('anthropicKey')),
+    clockNote: clock.describe(),
     version: app.getVersion(),
     edition: EDITION,
     // Retail, first run only: the renderer shows the naming screen before
@@ -760,6 +764,9 @@ function setupIpc() {
   // (empty name) still stamps so the question never returns.
   ipcMain.handle('onboarding:name', (_event, payload) => {
     const settings = config.updateSettings(namingPatch(payload?.name));
+    // Settings > Save restarts the voice engine on a rename; this path didn't,
+    // so a running engine kept listening for the old name.
+    localVoice.catchUpName();
     log.write({
       type: 'system',
       command: 'first-run-naming',
@@ -888,6 +895,10 @@ function setupIpc() {
   ipcMain.handle('voice:status', () => localVoice.getStatus());
   ipcMain.handle('voice:diagnose', async () => {
     const diagnostic = await localVoice.diagnose();
+    // An engine still on an old name is fixed here rather than reported:
+    // the check would otherwise pass while he ignores his new name.
+    const restartedForName = localVoice.catchUpName();
+    if (restartedForName) Object.assign(diagnostic, { wakeReady: false, statusMessage: `Restarting so he listens for “Hey ${config.getSettings().assistantName}”` });
     let micPermission = 'unknown';
     try { micPermission = systemPreferences.getMediaAccessStatus('microphone'); } catch {}
     return { ...diagnostic, micPermission, appVersion: app.getVersion() };
@@ -1064,6 +1075,10 @@ function setupIpc() {
         ? normalizeAssistantName(gatedPatch.assistantName)
         : defaultAssistantName(EDITION);
     }
+    // Only an offset the clock can use is kept; anything else means automatic.
+    if (Object.prototype.hasOwnProperty.call(gatedPatch, 'clockUtcOffset')) {
+      gatedPatch.clockUtcOffset = parseOffset(gatedPatch.clockUtcOffset) === null ? '' : String(gatedPatch.clockUtcOffset).trim();
+    }
     if (Object.prototype.hasOwnProperty.call(gatedPatch, 'focusApps')) {
       gatedPatch.focusApps = trustedFocusApps(gatedPatch.focusApps, previous.focusApps, pickedApps);
     }
@@ -1092,11 +1107,13 @@ function setupIpc() {
     if (previous.orbSkin !== updated.orbSkin || previous.orbColor !== updated.orbColor) {
       sendEverywhere('orb:prefs', { orbSkin: updated.orbSkin || 'plasma', orbColor: updated.orbColor || 'obsidian' });
     }
+    if (previous.clockUtcOffset !== updated.clockUtcOffset) await clock.refresh(updated);
     if (updated.nightShiftEnabled === true && previous.nightShiftEnabled !== true) {
       return setupNightShift(updated);
     }
     return updated;
   });
+  ipcMain.handle('clock:note', () => clock.describe());
   ipcMain.handle('orb:prefs', () => {
     const settings = config.getSettings();
     return { orbSkin: settings.orbSkin || 'plasma', orbColor: settings.orbColor || 'obsidian' };
@@ -1557,6 +1574,9 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((_contents, permission) => permission === 'media');
 
   config = new ConfigStore(app.getPath('userData'), safeStorage);
+  // Before any window opens: open windows keep the zone they started with.
+  clock = new Clock();
+  clock.apply(config.getSettings());
   log = new ActivityLog(app.getPath('userData'));
   // The rolling 24-48h record of what was said, both sides, in plain text.
   // Pruned on every append, and once here at boot so a machine that sat idle
@@ -1807,6 +1827,11 @@ app.whenReady().then(async () => {
   voiceService.start();
   folderWatch.start();
   setInterval(checkTaskReminders, 30000);
+  // Daylight time starts and ends while he's running, and a sleeping PC can
+  // wake in another zone. Checked every 15 minutes, and on wake.
+  const recheckClock = () => clock.refresh(config.getSettings()).catch(() => {});
+  setInterval(recheckClock, 15 * 60 * 1000);
+  powerMonitor.on('resume', recheckClock);
   setTimeout(() => maybeMorningReport(), 12000);
   // Quiet update check a few seconds after launch; only speaks up if newer.
   setTimeout(async () => {

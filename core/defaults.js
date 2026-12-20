@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
   screenDriveEnabled: false,
   webSearchEnabled: false,
   webSearchAddress: 'http://localhost:8081',
+  clockUtcOffset: '',
   mobileEnabled: false,
   mobilePort: 27183,
   mobilePublicUrl: '',

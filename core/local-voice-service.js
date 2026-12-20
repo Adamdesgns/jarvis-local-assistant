@@ -105,13 +105,14 @@ class LocalVoiceService {
       return this.getStatus();
     }
     const settings = this.config.getSettings();
+    const env = buildServiceEnv(settings);
     let child;
     try {
       child = spawn(this.pythonPath(), ['-u', this.scriptPath, '--service'], {
         cwd: this.voiceRoot,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: { ...process.env, ...buildServiceEnv(settings) }
+        env: { ...process.env, ...env }
       });
     } catch (error) {
       // Windows throws synchronously for some spawn failures (bad executable).
@@ -120,6 +121,9 @@ class LocalVoiceService {
       return this.getStatus();
     }
     this.process = child;
+    // The name the engine listens for is fixed when it starts. Kept so a
+    // rename it missed shows, and so a wake is labelled with what was heard.
+    this.listeningFor = env.JARVIS_ASSISTANT_NAME;
     this.status = { installed: true, running: true, wakeReady: false, message: 'Starting local voice' };
 
     // Watchdog: a healthy engine reports ready within seconds. If nothing
@@ -149,7 +153,7 @@ class LocalVoiceService {
       this.emit('voice:status', this.getStatus());
     });
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => this.#readLines(chunk));
+    child.stdout.on('data', (chunk) => this.feed(chunk));
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => this.emit('voice:log', String(chunk).trim()));
     child.on('exit', (code) => {
@@ -162,6 +166,26 @@ class LocalVoiceService {
     return this.getStatus();
   }
 
+  // Whether the running engine still listens for an old name.
+  renamedSinceStart() {
+    if (!this.process || !this.listeningFor) return false;
+    return buildServiceEnv(this.config.getSettings()).JARVIS_ASSISTANT_NAME !== this.listeningFor;
+  }
+
+  // Restarts the engine if he was renamed since it started. True if it did.
+  // Starts again once the old engine has really gone: start() does nothing
+  // while one is still running, so a fixed delay could leave voice off.
+  catchUpName(mostMs = 4000) {
+    if (!this.renamedSinceStart()) return false;
+    const child = this.process;
+    let started = false;
+    const again = () => { if (started) return; started = true; clearTimeout(giveUp); this.start(); };
+    const giveUp = setTimeout(again, mostMs);
+    if (typeof child.once === 'function') child.once('exit', () => setTimeout(again, 100));
+    this.stop();
+    return true;
+  }
+
   stop() {
     if (!this.process) return;
     clearTimeout(this.readyWatchdog);
@@ -170,7 +194,8 @@ class LocalVoiceService {
     setTimeout(() => { try { child.kill(); } catch {} }, 1500);
   }
 
-  #readLines(chunk) {
+  // Engine output, one JSON message per line, as it arrives.
+  feed(chunk) {
     this.buffer += chunk;
     let index;
     while ((index = this.buffer.indexOf('\n')) >= 0) {
@@ -192,8 +217,8 @@ class LocalVoiceService {
       // The label is whatever he's called now, not a hardcoded product name.
       // transcript arrives only from transcribe-mode wakes — unused today,
       // it's the seed for tail-as-command and live captions later.
-      const name = String(this.config.getSettings().assistantName || 'JARVIS');
-      this.emit('wake:detected', { label: `HEY ${name.toUpperCase()}`, score: message.score, transcript: message.transcript || '' });
+      const name = String(this.listeningFor || this.config.getSettings().assistantName || 'JARVIS');
+      this.emit('wake:detected', { label: `HEY ${name.toUpperCase()}`, name, score: message.score, transcript: message.transcript || '' });
     } else if (message.type === 'result' || message.type === 'error') {
       const pending = this.pending.get(message.id);
       if (!pending) return;
@@ -217,6 +242,7 @@ class LocalVoiceService {
       installed: fs.existsSync(this.pythonPath()),
       running: Boolean(this.process),
       wakeReady: Boolean(this.status.wakeReady),
+      listeningFor: this.process ? this.listeningFor || '' : '',
       statusMessage: this.status.message,
       pythonPath: this.pythonPath(),
       python: '',

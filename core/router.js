@@ -143,6 +143,24 @@ const READS_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(
 // "read my screen", "read my Downloads folder": no file in that.
 const NOT_A_FILE = /^(?:read|summarize|review|tell me (?:what is|what's) in)\s+(?:(?:the|my)\s+)?(?:screen|(?:[\w-]+\s+)?(?:folder|directory))[\s?.!]*$/i;
 
+// "the fifth search result", "summarize what the first search result says",
+// "according to those results". Never a new search ("what are the search
+// results for copper prices") or a command ("click the first link", "remind
+// me to check the second result from the lab"): those need "search" or "web"
+// AND a word pointing back, and no "for/on/about <topic>" after.
+const EARLIER_RESULTS = [
+  /\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|top|\d{1,2}(?:st|nd|rd|th))\s+(?:search|web)\s+(?:results?|links?|sources?)\b/i,
+  /\b(?:that|those|these|previous|earlier|last|your)\s+(?:search|web)\s+results?\b/i,
+  /\baccording to (?:that|those|these) (?:results?|links?|sources?)\b/i
+];
+const NEW_TOPIC = /\b(?:search|web)\s+results?\s+(?:for|on|about|of)\b/i;
+// A file name ("first result.docx") is a file question, not this.
+const asksAboutEarlierResults = (text) => {
+  const said = String(text || '');
+  return !/\b[\w-]+\.[a-z0-9]{2,5}\b/i.test(said) && !NEW_TOPIC.test(said) && EARLIER_RESULTS.some((pattern) => pattern.test(said));
+};
+const NO_KEPT_RESULTS = 'I don’t keep search results after I answer, so I can’t look back at them. Ask me the question itself and I’ll search again.';
+
 class CommandRouter {
   constructor({ config, tools, documents, ai, memory, tasks, log, cameras, claude, screen, hands, defense }) {
     this.config = config;
@@ -365,6 +383,15 @@ class CommandRouter {
       return this.#result(`Confirm ${action}.`, 'safety', {
         approval: { id, title: `${action.toUpperCase()} COMPUTER`, detail: security.reason, risk: 'HIGH' }
       });
+    }
+
+    // Web pages are never remembered (web-search.js), so a question about
+    // "the fifth search result" has nothing to look at. Unanswered, it went to
+    // the file search ("I found 2 files. Which one should I read?").
+    if (asksAboutEarlierResults(text)) {
+      const result = this.#result(NO_KEPT_RESULTS, 'local-core', { success: false });
+      this.#log(asked, result);
+      return result;
     }
 
     // Reading a file goes the safe way below, whoever reads it: its text could

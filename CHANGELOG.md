@@ -1,5 +1,45 @@
 # JARVIS Changelog
 
+## 0.20.9 — December 20, 2026
+
+All from a tester running the 0.20.8 web search against a real SearXNG.
+
+### Fixed — web answers
+- One answer per question. "Without enumerating links, when did Paul Martin
+  die?" used to get two: "I couldn't find a date" and then the date. How you
+  want the answer ("without links", "in one sentence") is no longer taken for
+  a second request.
+- He no longer reads a list of page titles out loud, or says "Link 1, 2, 3".
+  The sources stay on the screen, under the answer.
+- He trusts the search results over his own memory. Asked who the president
+  is, he no longer says the results are out of date.
+- Names, numbers, dates and ages are copied from the results as written.
+- "What are today's headlines?" names the stories, not the websites.
+- "Web search" in front of a question is no longer searched as words.
+
+### Fixed — asking about earlier results
+- "What does the fifth search result say?" sent him into your files. He now
+  says he doesn't keep search results, and asks for the question itself.
+
+### Fixed — "ollama:" and the web
+- "ollama: look up …" now says he can't search the web for that one, instead
+  of looking through your files.
+
+### Fixed — the clock
+- JARVIS could be an hour off where a time zone changed its rules after his
+  copy of them was made (British Columbia). He now uses the time Windows
+  shows.
+- New in Settings, General: CLOCK OFFSET FROM UTC. Leave it blank for
+  automatic, or type your offset, like -7 or +5:30. Answers use it right away;
+  the screen catches up the next time he starts.
+
+### Fixed — a new name for him
+- Naming him on first run now restarts his ears, so they listen for the new
+  name if voice was already running.
+- Voice Diagnostics no longer says "Hey Dexter is working" when he woke to
+  "Hey Jarvis". It restarts him on the new name instead.
+- First run no longer asks you to say his name before voice is installed.
+
 ## 0.20.8 — December 14, 2026
 
 ### Fixed — finding a file by its full name

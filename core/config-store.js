@@ -157,6 +157,8 @@ class ConfigStore {
       'screenDriveEnabled',
       // Web search for the local brain, through SearXNG — off by default.
       'webSearchEnabled', 'webSearchAddress',
+      // A typed UTC offset for when the clock is wrong (core/clock.js). Blank = automatic.
+      'clockUtcOffset',
       // The look: orb soul/color picker, window glass. These applied live but
       // silently reset on save until test/settings-persistence.test.js began
       // asserting every key the settings dialog sends actually persists.

@@ -2358,6 +2358,8 @@ function openSettings(tab = 'general') {
   $('setting-anthropic-key').value = '';
   $('setting-cloud-provider').value = state.settings.cloudProvider || 'anthropic';
   $('setting-profile-name').value = state.settings.profileName || 'User';
+  $('setting-clock-offset').value = state.settings.clockUtcOffset || '';
+  showClockNote();
   $('setting-assistant-name').value = state.settings.assistantName || '';
   $('setting-voice').checked = Boolean(state.settings.voiceEnabled);
   $('setting-wake').checked = Boolean(state.settings.wakeWordEnabled);
@@ -2423,8 +2425,35 @@ function openSettings(tab = 'general') {
   $('settings-modal').showModal();
 }
 
+// A UTC offset as he might type it: -7, UTC-7, +5:30, -0330, as minutes east
+// of UTC, or null. A copy of core/clock.js parseOffset (test/clock.test.js
+// holds them to the same answers); main.js checks again on save.
+function clockOffsetMinutes(typed) {
+  const text = String(typed ?? '').trim().replace(/^(?:utc|gmt)\s*/i, '');
+  if (!text) return null;
+  const match = text.match(/^([+-]?)\s*(\d{1,2})(?::?(\d{2}))?$/);
+  if (!match) return null;
+  const hours = Number(match[2]);
+  const minutes = Number(match[3] || 0);
+  if (minutes >= 60 || (minutes && minutes % 15)) return null;
+  const total = (hours * 60 + minutes) * (match[1] === '-' ? -1 : 1);
+  return Math.abs(total) <= 14 * 60 ? total : null;
+}
+
+async function showClockNote() {
+  const base = 'If his time is wrong, type your offset from UTC, like -7 or +5:30. A typed offset doesn’t change for daylight time. The screen catches up the next time he starts.';
+  try { $('setting-clock-note').textContent = `${await window.jarvis.clockNote()} ${base}`; }
+  catch { $('setting-clock-note').textContent = base; }
+}
+
 async function saveSettings(event) {
   event.preventDefault();
+  const clockOffset = $('setting-clock-offset').value.trim();
+  if (clockOffset && clockOffsetMinutes(clockOffset) === null) {
+    showToast('Type the clock offset like -7 or +5:30, or leave it blank.');
+    $('setting-clock-offset').focus();
+    return;
+  }
   // A quick command typed in but not added yet still counts.
   if ($('quick-label').value.trim() && $('quick-command').value.trim()) addQuickCommand();
   const patch = {
@@ -2485,7 +2514,8 @@ async function saveSettings(event) {
     projects: state.workspaceDraft || state.settings.projects,
     quickCommands: state.quickDraft || state.settings.quickCommands,
     focusApps: state.focusDraft || state.settings.focusApps,
-    searchRoots: state.settings.searchRoots
+    searchRoots: state.settings.searchRoots,
+    clockUtcOffset: clockOffset
   };
   state.settings = await window.jarvis.saveSettings(patch);
   applyGlass(state.settings.windowGlass);
@@ -2601,7 +2631,10 @@ function runWakeTest() {
   diagnostics.wakeTimer = setTimeout(() => finishWakeTest(false), 15000);
 }
 
-function finishWakeTest(detected) {
+// heardName: the name the voice engine was listening for when it woke. It
+// can differ from his name now if a rename hasn't reached the engine yet, and
+// then the test must not say the new name works.
+function finishWakeTest(detected, heardName = '') {
   if (!diagnostics.wakeTimer) return;
   clearTimeout(diagnostics.wakeTimer);
   clearInterval(diagnostics.wakeCountdown);
@@ -2610,9 +2643,14 @@ function finishWakeTest(detected) {
   const button = $('diag-test-wake');
   button.disabled = false;
   button.textContent = `TEST “${wakePhrase()}”`;
-  $('diagnostic-result').textContent = detected
+  const stale = detected && heardName && heardName.toUpperCase() !== assistantName().toUpperCase();
+  $('diagnostic-result').textContent = stale
+    ? `He woke up, but to “Hey ${heardName}”, not “Hey ${assistantName()}”. Restarting him on the new name. Test again in a few seconds.`
+    : detected
     ? `Wake word detected. “Hey ${assistantName()}” is working.`
     : `I did not hear “Hey ${assistantName()}” in 15 seconds. Say it, then pause — or speak closer to the microphone, or select Repair Voice.`;
+  // The check restarts an engine left on an old name (main.js voice:diagnose).
+  if (stale) refreshDiagnostics();
 }
 
 function openVoiceDiagnostics() {
@@ -2911,8 +2949,8 @@ function bindEvents() {
   $('schedule-add-btn').addEventListener('click', addSchedule);
   window.jarvis.schedule.onChanged((items) => { state.schedules = items; renderScheduleList(); renderNightShift(); });
 
-  window.jarvis.onWakeDetected(() => {
-    if (diagnostics.wakeTimer) return finishWakeTest(true);
+  window.jarvis.onWakeDetected((payload) => {
+    if (diagnostics.wakeTimer) return finishWakeTest(true, payload?.name);
     startRecording('wake');
   });
   window.jarvis.onScreenViewing(({ active }) => {
@@ -3021,7 +3059,10 @@ function bindEvents() {
 // back so faster-whisper proves it can hear the chosen name — a name the
 // recognizer can't transcribe is a name voice control will fight forever.
 // The say-back is coaching, never a gate: every button here moves forward.
-function runFirstRunNaming() {
+// voiceInstalled: false skips the say-it-back. Speech recognition is part of
+// Local Voice, so before it's installed the check can only fail ("Local voice
+// is not installed yet") while the meter shows it hearing him fine.
+function runFirstRunNaming({ voiceInstalled = true } = {}) {
   return new Promise((resolve) => {
     const screen = $('naming-screen');
     const verdict = $('naming-verdict');
@@ -3039,6 +3080,13 @@ function runFirstRunNaming() {
       $('naming-step-name').hidden = true;
       $('naming-step-voice').hidden = false;
       $('naming-say-title').textContent = `Now say “Hey ${chosenName || 'JARVIS'}”`;
+      if (!voiceInstalled) {
+        $('naming-say-title').textContent = `He'll answer to “Hey ${chosenName || 'JARVIS'}”`;
+        $('naming-say-hint').textContent = 'Voice isn’t set up yet, so there’s nothing to test right now. Install Local Voice in Settings, then use Voice Diagnostics there to try his name. You can type to him until then.';
+        document.querySelector('#naming-step-voice .naming-meter').hidden = true;
+        $('naming-record').hidden = true;
+        $('naming-voice-skip').textContent = 'CONTINUE';
+      }
     };
 
     // Same capture pattern as Voice Diagnostics' mic test — record a short
@@ -3139,7 +3187,7 @@ async function initialize() {
     state.settings = bootstrap.settings;
     // Retail first run: he needs a name before anything else happens. Await
     // it so the greeting below uses whatever the buyer just chose.
-    if (bootstrap.needsNaming) await runFirstRunNaming();
+    if (bootstrap.needsNaming) await runFirstRunNaming({ voiceInstalled: bootstrap.voiceStatus?.installed !== false });
     // Stamp every baked-in "Hey <name>" string with whatever he's called.
     applyWakeCopy();
     window.jarvisHologram?.applySettings({ skin: state.settings.orbSkin, color: state.settings.orbColor });

@@ -399,6 +399,8 @@
             <h3>BEHAVIOR</h3>
             <label>YOUR NAME<input id="setting-profile-name" value="User" maxlength="40"></label>
             <label>ASSISTANT NAME<input id="setting-assistant-name" value="" maxlength="32" placeholder="JARVIS"></label>
+            <label>CLOCK OFFSET FROM UTC<input id="setting-clock-offset" value="" maxlength="12" placeholder="Automatic" spellcheck="false"></label>
+            <small id="setting-clock-note">Leave it blank and he uses the time Windows shows. If his time is still wrong, type your offset, like -7 or +5:30. A typed offset doesn’t change for daylight time. The screen catches up the next time he starts.</small>
             <label class="toggle-row"><span><b>SPOKEN REPLIES</b><small>Use Windows system voices</small></span><input id="setting-voice" type="checkbox"><i></i></label>
             <label class="toggle-row"><span><b id="setting-wake-label">WAKE WORD</b><small>Always-listening local wake word</small></span><input id="setting-wake" type="checkbox"><i></i></label>
             <label class="toggle-row"><span><b>MINIMIZE TO ORB</b><small>Keep the sphere working in the background</small></span><input id="setting-orb" type="checkbox"><i></i></label>
