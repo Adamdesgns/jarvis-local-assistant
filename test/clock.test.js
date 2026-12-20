@@ -81,7 +81,8 @@ test('a typed offset that makes no sense is ignored, not half-used', () => {
 
 test('the Settings check gives the same answers as the clock', () => {
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'renderer.js'), 'utf8');
-  const body = source.slice(source.indexOf('function clockOffsetMinutes'), source.indexOf('\n}\n', source.indexOf('function clockOffsetMinutes')) + 2);
+  // Windows checkouts have \r\n line endings.
+  const body = source.match(/function clockOffsetMinutes[\s\S]*?\r?\n\}\r?\n/)[0];
   const settingsCheck = new Function(`${body}; return clockOffsetMinutes;`)();
   for (const typed of ['-7', 'UTC-7', '+5:30', '-0330', 'gmt+0', '99', '+14:45', '-14:30', '+14', '-12', 'pacific', '7 hours', '-7:20', '', '15']) {
     assert.equal(settingsCheck(typed), parseOffset(typed), typed);
