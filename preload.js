@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('jarvis', {
   onTtsStatus: (callback) => on('tts:status', callback),
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
   diagnoseVoice: () => ipcRenderer.invoke('voice:diagnose'),
+  // Which clock JARVIS is using, in a few words for Settings (core/clock.js).
+  clockNote: () => ipcRenderer.invoke('clock:note'),
   setupLocalVoice: () => ipcRenderer.invoke('voice:setup'),
   restartLocalVoice: () => ipcRenderer.invoke('voice:restart'),
   connectOllama: (options) => ipcRenderer.invoke('ollama:connect', options),

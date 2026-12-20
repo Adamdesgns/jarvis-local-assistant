@@ -3,7 +3,7 @@ const { onlyPickedFiles } = require('./file-pick');
 const { runAgent } = require('./agent-loop');
 const { aboutFiles, isFileTool, checkedAnswer, checkedWebAnswer } = require('./file-claims');
 const { maySee } = require('./kept-from');
-const { WEB_SEARCH_TOOL, USE_WEB, NO_WEB, NO_WEB_MODEL, maySearchWeb, severalThings, leftOver, searchWords, searchWeb, webMessages, sourcesUnder } = require('./web-search');
+const { WEB_SEARCH_TOOL, USE_WEB, NO_WEB, NO_WEB_LOCAL, NO_WEB_MODEL, maySearchWeb, severalThings, leftOver, searchWords, searchWeb, webMessages, plainWebAnswer, sourcesUnder } = require('./web-search');
 const { pickModel, explainOllamaError } = require('./ollama-service');
 const { normalizeOllama, normalizeAnthropic, anthropicTools, OpenAIResponsesSession } = require('./brain-adapters');
 
@@ -56,6 +56,9 @@ const NOT_DONE = {
   remember_note: 'Saving a note didn’t work.',
   open_application: 'Opening an app didn’t work.'
 };
+// A reply that only says it doesn't know or couldn't find something.
+const NOT_FOUND = /^\W*(?:(?:sorry|unfortunately|hmm|well)\W+)?(?:i\s+(?:couldn['’]?t|could not|can['’]?t|cannot|wasn['’]?t able to|was unable to|don['’]?t|do not)\s+(?:find|locate|see|know|have|determine|confirm|access|get|tell)|(?:there\s+is|there['’]s|i\s+have)\s+no\s+(?:information|info|data|record|mention|details?)|(?:that|this)\s+(?:information|info)\s+(?:is|isn['’]?t)\s+(?:not\s+)?(?:available|specified))[^\n]*$/i;
+
 function whatWasDone(messages, text, query) {
   const lines = [];
   const failed = new Set();
@@ -171,7 +174,7 @@ class AIService {
       '- Today\'s date (from your tools) is not your knowledge cutoff. Your training data ends earlier, and you do not know exactly when. If asked, say that, and say recent events may be missing.',
       '- Never claim a computer action happened unless a tool result in this conversation confirms it. Report failures as failures, not maybes.',
       '- Prefer checking over guessing: use your tools to look at the real task list, notes, or files before describing them.',
-      maySearchWeb(settings, context) ? USE_WEB : context.webSearch === 'not this time' ? NO_WEB : '',
+      maySearchWeb(settings, context) ? USE_WEB : context.keepLocal ? NO_WEB_LOCAL : context.webSearch === 'not this time' ? NO_WEB : '',
       '- Files: name a file or folder only if a tool returned it to you in this conversation. Use list_folder to see what is in a folder and search_files to find a file by name. If a tool returned nothing, say you found nothing.',
       '- Do what the request implies without asking permission for reversible steps. Ask a question only when genuinely blocked on a choice only he can make.',
       '- File work he asks for happens directly: moving, copying, renaming and organizing inside his approved folders need no confirmation. You hold no file-mutation tools yourself, though — for phrasings that need one, tell him the exact command to say, like "move <file> to <folder>" or "delete <file>", and JARVIS carries it out.',
@@ -563,7 +566,14 @@ class AIService {
         // Whatever else he asked for in the same message goes first.
         const query = searchWords(passedOn.map((call) => call.arguments?.query), text);
         const nothing = !raw || /^\W*NONE\b/.test(raw) || /^\W*none\W*$/i.test(raw);
-        const rest = nothing ? whatWasDone(messages, text, query) : this.#checked(raw, text, messages, usedTools, context);
+        // Beside a web answer, "I couldn't find that" from the brain that never
+        // saw the results is the wrong half of a contradiction ("I couldn't
+        // find a date" over a web answer giving it). What it really did, like
+        // a saved task, is still said.
+        // Not when it looked something up itself: "I don't see any tasks due
+        // today" is a real answer to the other half of the message.
+        const gaveUp = Boolean(query) && NOT_FOUND.test(raw) && usedTools.every((name) => name === WEB_SEARCH_TOOL.name);
+        const rest = nothing || gaveUp ? whatWasDone(messages, text, query) : this.#checked(raw, text, messages, usedTools, context);
         if (!query && !rest) return await this.#ollamaAgent(text, { ...context, webSearch: 'not this time' });
         const web = query ? await this.#webAnswer(text, query, context, model, controller) : { ok: true, text: 'I didn’t search the web. Ask for that part again in one short sentence.' };
         this.#remember(context, text, [rest, web.noted].filter(Boolean).join('\n\n') || web.text);
@@ -602,7 +612,11 @@ class AIService {
     // Checked before it is shown, so it isn't streamed.
     const turn = await this.#ollamaChat(model, messages, [], { stream: true }, controller, { ...context, onChunk: undefined, onReset: undefined });
     const raw = String(turn.text || '').trim();
-    const answer = raw ? checkedWebAnswer(raw, text) : 'The AI model came back with no answer, but here is what the search found.';
+    // A list of page titles is no answer, and it gets read out loud.
+    const plain = plainWebAnswer(raw, found.results);
+    const answer = plain ? checkedWebAnswer(plain, text)
+      : raw ? 'The search found pages, but no clear answer in them. They’re listed below.'
+        : 'The AI model came back with no answer, but here is what the search found.';
     return { ok: Boolean(raw), text: sourcesUnder(answer, query, found.results), say: answer, noted };
   }
 
